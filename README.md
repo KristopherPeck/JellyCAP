@@ -9,7 +9,7 @@
 
 ![JellyCAP Collection Metadata Enrichment Plugin](assets/title-cards/jellycap-repository.png)
 
-JellyCAP (Jellyfin Collection Annotation Plugin) creates reviewable metadata proposals from the items already inside a Jellyfin collection. It can suggest overviews, genres, tags, sort titles, content ratings, community ratings, years, and release dates without immediately overwriting the collection.
+JellyCAP (Jellyfin Collection Annotation Plugin) creates reviewable metadata proposals using the items already inside a Jellyfin collection. It can suggest overviews, genres, tags, sort titles, content ratings, community ratings, starting years, and release dates based on the information from items added to the collection.
 
 Every proposal can be inspected and edited by a Jellyfin administrator before selected fields are applied.
 
