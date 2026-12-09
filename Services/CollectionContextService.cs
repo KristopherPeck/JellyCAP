@@ -1,5 +1,6 @@
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Enums;
+using Jellyfin.Plugin.JellyCAP.Configuration;
 using Jellyfin.Plugin.JellyCAP.Models;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
@@ -36,6 +37,8 @@ public sealed class CollectionContextService
     /// <param name="sortOrder">Collection name ordering.</param>
     /// <param name="startIndex">Zero-based index of the first result.</param>
     /// <param name="limit">Maximum number of results to return.</param>
+    /// <param name="artworkFilter">Optional missing-artwork filter.</param>
+    /// <param name="metadataFilter">Optional missing-metadata filter.</param>
     /// <returns>A bounded page of matching collections.</returns>
     public PagedResult<CollectionSummary> ListCollections(
         string? search,
@@ -43,14 +46,12 @@ public sealed class CollectionContextService
         IReadOnlyDictionary<Guid, CollectionGenerationActivity> activity,
         CollectionSortOrder sortOrder,
         int startIndex,
-        int limit)
+        int limit,
+        string? artworkFilter = null,
+        string? metadataFilter = null)
     {
-        var filtered = GetCollections()
-            .Where(boxSet => string.IsNullOrWhiteSpace(search)
-                || (boxSet.Name ?? string.Empty).Contains(search.Trim(), StringComparison.OrdinalIgnoreCase))
-            .Where(boxSet => MatchesTrackingFilter(
-                activity.GetValueOrDefault(boxSet.Id) ?? new CollectionGenerationActivity { CollectionId = boxSet.Id },
-                trackingFilter));
+        var configuration = Plugin.Instance?.Configuration ?? new PluginConfiguration();
+        var (filtered, artworkById) = FilterCollections(search, trackingFilter, activity, artworkFilter, metadataFilter, configuration);
         var matching = (sortOrder == CollectionSortOrder.NameDescending
                 ? filtered.OrderByDescending(boxSet => boxSet.Name, StringComparer.OrdinalIgnoreCase)
                 : filtered.OrderBy(boxSet => boxSet.Name, StringComparer.OrdinalIgnoreCase))
@@ -79,6 +80,15 @@ public sealed class CollectionContextService
             })
             .ToArray();
 
+        if (configuration.MonitoredArtworkTypes is { Length: > 0 })
+        {
+            artworkById ??= GetArtworkById(items.Select(item => item.Id));
+            foreach (var item in items)
+            {
+                item.ArtworkTypes = artworkById.GetValueOrDefault(item.Id);
+            }
+        }
+
         return new PagedResult<CollectionSummary>
         {
             Items = items,
@@ -89,22 +99,100 @@ public sealed class CollectionContextService
     }
 
     /// <summary>
-    /// Gets all collection identifiers matching the dashboard search and tracking filter.
+    /// Gets all collection identifiers matching the dashboard filters.
     /// </summary>
     public Guid[] ListCollectionIds(
         string? search,
         CollectionTrackingFilter trackingFilter,
-        IReadOnlyDictionary<Guid, CollectionGenerationActivity> activity)
+        IReadOnlyDictionary<Guid, CollectionGenerationActivity> activity,
+        string? artworkFilter = null,
+        string? metadataFilter = null)
     {
-        return GetCollections()
+        var configuration = Plugin.Instance?.Configuration ?? new PluginConfiguration();
+        var (collections, _) = FilterCollections(search, trackingFilter, activity, artworkFilter, metadataFilter, configuration);
+        return collections
+            .OrderBy(boxSet => boxSet.SortName, StringComparer.OrdinalIgnoreCase)
+            .Select(boxSet => boxSet.Id)
+            .ToArray();
+    }
+
+    private (IEnumerable<BoxSet> Collections, Dictionary<Guid, string[]>? ArtworkById) FilterCollections(
+        string? search,
+        CollectionTrackingFilter trackingFilter,
+        IReadOnlyDictionary<Guid, CollectionGenerationActivity> activity,
+        string? artworkFilter,
+        string? metadataFilter,
+        PluginConfiguration configuration)
+    {
+        var candidates = GetCollections()
             .Where(boxSet => string.IsNullOrWhiteSpace(search)
                 || (boxSet.Name ?? string.Empty).Contains(search.Trim(), StringComparison.OrdinalIgnoreCase))
             .Where(boxSet => MatchesTrackingFilter(
                 activity.GetValueOrDefault(boxSet.Id) ?? new CollectionGenerationActivity { CollectionId = boxSet.Id },
-                trackingFilter))
-            .OrderBy(boxSet => boxSet.SortName, StringComparer.OrdinalIgnoreCase)
-            .Select(boxSet => boxSet.Id)
-            .ToArray();
+                trackingFilter));
+        if (!string.IsNullOrEmpty(metadataFilter))
+        {
+            candidates = candidates.Where(boxSet => MatchesMissingMetadata(boxSet, metadataFilter, configuration));
+        }
+
+        if (string.IsNullOrEmpty(artworkFilter))
+        {
+            return (candidates, null);
+        }
+
+        var monitoredTypes = configuration.MonitoredArtworkTypes ?? [];
+        var missingTypes = artworkFilter == "MissingAny"
+            ? monitoredTypes
+            : monitoredTypes.Where(type => type == artworkFilter).ToArray();
+        if (missingTypes.Length == 0)
+        {
+            // A stale or invalid filter must never expand a bulk queue request.
+            return (Array.Empty<BoxSet>(), null);
+        }
+
+        var matching = candidates.ToArray();
+        var artworkById = GetArtworkById(matching.Select(item => item.Id));
+        return (matching.Where(item => artworkById.TryGetValue(item.Id, out var artwork)
+            && missingTypes.Any(type => !artwork.Contains(type))), artworkById);
+    }
+
+    private static bool MatchesMissingMetadata(BoxSet collection, string filter, PluginConfiguration configuration)
+    {
+        return filter switch
+        {
+            "overview" => configuration.GenerateOverview && string.IsNullOrWhiteSpace(collection.Overview),
+            "genres" => configuration.GenerateGenres && collection.Genres?.Any(genre => !string.IsNullOrWhiteSpace(genre)) != true,
+            "tags" => configuration.GenerateTags && collection.Tags?.Any(tag => !string.IsNullOrWhiteSpace(tag)) != true,
+            "sortTitle" => configuration.GenerateSortTitle && string.IsNullOrWhiteSpace(collection.ForcedSortName),
+            "contentRating" => configuration.GenerateContentRating && string.IsNullOrWhiteSpace(collection.OfficialRating),
+            "communityRating" => configuration.GenerateCommunityRating && !collection.CommunityRating.HasValue,
+            "year" => configuration.CalculateReleaseMetadata && !collection.ProductionYear.HasValue,
+            "releaseDate" => configuration.CalculateReleaseMetadata && !collection.PremiereDate.HasValue,
+            _ => false
+        };
+    }
+
+    private Dictionary<Guid, string[]> GetArtworkById(IEnumerable<Guid> collectionIds)
+    {
+        var artwork = new Dictionary<Guid, string[]>();
+        foreach (var batch in collectionIds.Chunk(100))
+        {
+            var options = DtoOptions.StoredColumnsOnly;
+            options.EnableImages = true;
+            var items = _libraryManager.GetItemList(new InternalItemsQuery
+            {
+                ItemIds = batch,
+                GroupByPresentationUniqueKey = false,
+                DtoOptions = options
+            });
+
+            foreach (var item in items)
+            {
+                artwork[item.Id] = (item.ImageInfos ?? []).Select(image => image.Type.ToString()).Distinct().ToArray();
+            }
+        }
+
+        return artwork;
     }
 
     private BoxSet[] GetCollections()
@@ -178,22 +266,8 @@ public sealed class CollectionContextService
             .Where(rating => rating is >= 0 and <= 10)
             .Select(rating => rating!.Value)
             .ToArray();
-        var candidateYears = ordered
-            .Select(item => item.ProductionYear ?? item.PremiereDate?.Year)
-            .Where(year => year is >= 1 and <= 9999)
-            .Select(year => year!.Value)
-            .ToArray();
-        int? earliestProductionYear = candidateYears.Length == 0 ? null : candidateYears.Min();
-        var exactDatesInEarliestYear = earliestProductionYear.HasValue
-            ? ordered
-                .Select(item => item.PremiereDate)
-                .Where(date => date.HasValue && date.Value.Year == earliestProductionYear.Value)
-                .Select(date => NormalizeDate(date)!.Value)
-                .ToArray()
-            : Array.Empty<DateTime>();
-        DateTime? earliestPremiereDate = exactDatesInEarliestYear.Length == 0
-            ? null
-            : exactDatesInEarliestYear.Min();
+        var (earliestProductionYear, earliestPremiereDate) = CalculateReleaseMetadata(
+            ordered.Select(item => (item.ProductionYear, item.PremiereDate)));
         var boundedItems = BuildBoundedItems(ordered, boundedMaximum);
 
         return new CollectionContext
@@ -216,6 +290,35 @@ public sealed class CollectionContextService
             Items = boundedItems,
             OmittedItemCount = Math.Max(0, ordered.Length - boundedItems.Length)
         };
+    }
+
+    internal static (int? Year, DateTime? PremiereDate) CalculateReleaseMetadata(
+        IEnumerable<(int? ProductionYear, DateTime? PremiereDate)> members)
+    {
+        int? earliestYear = null;
+        DateTime? earliestDate = null;
+        foreach (var member in members)
+        {
+            var date = NormalizeDate(member.PremiereDate);
+            var year = member.ProductionYear is >= 1 and <= 9999 ? member.ProductionYear : date?.Year;
+            if (!year.HasValue)
+            {
+                continue;
+            }
+
+            if (!earliestYear.HasValue || year.Value < earliestYear.Value)
+            {
+                earliestYear = year;
+                earliestDate = date;
+            }
+            else if (year == earliestYear && date.HasValue
+                && (!earliestDate.HasValue || date.Value < earliestDate.Value))
+            {
+                earliestDate = date;
+            }
+        }
+
+        return (earliestYear, earliestDate);
     }
 
     private static CollectionContextItem[] BuildBoundedItems(

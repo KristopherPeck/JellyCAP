@@ -333,7 +333,7 @@ public sealed class ProposalService
                 }
                 else
                 {
-                    warnings.Add($"The earliest eligible member year is {context.EarliestProductionYear.Value}, but no exact release date was available for that year. The collection release date was left unchanged.");
+                    warnings.Add($"No eligible member with a year of {context.EarliestProductionYear.Value} had an exact release date. The collection release date was left unchanged.");
                 }
             }
         }

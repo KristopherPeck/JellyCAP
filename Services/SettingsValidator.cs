@@ -24,6 +24,10 @@ internal static class SettingsValidator
         configuration.Language = configuration.Language?.Trim() ?? string.Empty;
         configuration.GenreAllowList = configuration.GenreAllowList?.Trim() ?? string.Empty;
         configuration.CustomInstructions = configuration.CustomInstructions?.Trim() ?? string.Empty;
+        string[] supportedArtworkTypes = ["Primary", "Backdrop", "Logo", "Thumb", "Banner"];
+        configuration.MonitoredArtworkTypes = supportedArtworkTypes
+            .Where(type => configuration.MonitoredArtworkTypes.Contains(type, StringComparer.OrdinalIgnoreCase))
+            .ToArray();
 
         if (!Enum.IsDefined(configuration.ProviderType)
             || !Enum.IsDefined(configuration.OverviewUpdateMode)

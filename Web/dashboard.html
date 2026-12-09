@@ -24,9 +24,12 @@
         .ja-panel[hidden] { display: none; }
         .ja-toolbar { display: flex; flex-wrap: wrap; gap: .75em; align-items: flex-end; margin-bottom: 1em; }
         .ja-toolbar .inputContainer { flex: 1 1 18em; margin-bottom: 0; }
-        #collectionSearch, #collectionTrackingFilter, #collectionSortOrder, #reviewSortOrder, #refreshCollections, #queueAllCollections, #cancelAllQueued, #refreshReviews, #approveAllPending, #rejectAllPending { height: 2.75rem; min-height: 2.75rem; box-sizing: border-box; }
+        #collectionSearch, #collectionTrackingFilter, #collectionArtworkFilter, #collectionSortOrder, #reviewSortOrder, #refreshCollections, #queueAllCollections, #cancelAllQueued, #refreshReviews, #approveAllPending, #rejectAllPending { height: 2.75rem; min-height: 2.75rem; box-sizing: border-box; }
         #refreshCollections, #queueAllCollections, #cancelAllQueued, #refreshReviews, #approveAllPending, #rejectAllPending { margin-bottom: 0; padding-top: 0; padding-bottom: 0; }
         .ja-tracking-filter { flex: 0 1 16em; margin-bottom: 0; }
+        #collectionArtworkFilterContainer[hidden] { display: none; }
+        #collectionMetadataFilterContainer[hidden] { display: none; }
+        #collectionMetadataFilter { height: 2.75rem; min-height: 2.75rem; box-sizing: border-box; }
         .ja-toolbar-option { display: flex; align-items: center; min-height: 2.75rem; margin: 0; }
         .ja-toolbar-option .emby-checkbox-label { margin: 0; }
         .ja-pager { display: flex; align-items: center; justify-content: center; gap: .75em; margin: 1.25em 0; }
@@ -37,6 +40,14 @@
         .ja-collection-card .ja-generation-status { margin-top: auto; padding-top: 1em; }
         .ja-collection-card .ja-generation-actions { margin-top: 0; padding-top: .25em; }
         .ja-card h3 { margin-top: 0; }
+        .ja-artwork { display: flex; align-items: center; flex-wrap: wrap; gap: .55em; }
+        .ja-artwork[hidden], .ja-artwork > span[hidden] { display: none; }
+        .ja-artwork > span { display: inline-flex; align-items: center; gap: .15em; cursor: help; }
+        .ja-artwork .material-icons { font-size: 1.15em; }
+        .ja-artwork-present { color: #69f0ae; }
+        .ja-artwork-missing { color: #ff8a80; }
+        .ja-artwork-settings { border: 0; margin: 0 0 1.25em; padding: 0; min-width: 0; }
+        .ja-artwork-settings .ja-checks { margin-bottom: 0; }
         .ja-muted { opacity: .72; }
         .ja-activity-summary { white-space: pre-line; line-height: 1.45; }
         .ja-meta { font-size: .92em; overflow-wrap: anywhere; }
@@ -75,7 +86,7 @@
                 <h1>JellyCAP</h1>
                 <div id="globalMessage" class="ja-message ja-page-status" role="status" aria-live="polite"></div>
             </div>
-            <p class="ja-muted">Generate reviewable collection metadata from the collection's own contents. TV context stays at show level; seasons and episodes are excluded.</p>
+            <p class="ja-muted">Generate reviewable collection metadata from the collection's own contents.</p>
 
             <div class="ja-tabs" role="tablist" aria-label="JellyCAP sections">
                 <button type="button" class="ja-tab" id="collectionsTab" role="tab" data-panel="collectionsPanel" aria-controls="collectionsPanel" aria-selected="true">Collections</button>
@@ -102,6 +113,26 @@
                             <option value="NotApplied">Never applied by JellyCAP</option>
                             <option value="PendingReview">Pending review</option>
                             <option value="NoChanges">Last result: no changes</option>
+                        </select>
+                    </div>
+                    <div id="collectionArtworkFilterContainer" class="selectContainer ja-tracking-filter" hidden>
+                        <label class="selectLabel" for="collectionArtworkFilter">Artwork</label>
+                        <select is="emby-select" id="collectionArtworkFilter">
+                            <option value="">Any artwork status</option>
+                        </select>
+                    </div>
+                    <div id="collectionMetadataFilterContainer" class="selectContainer ja-tracking-filter" hidden>
+                        <label class="selectLabel" for="collectionMetadataFilter">Metadata</label>
+                        <select is="emby-select" id="collectionMetadataFilter">
+                            <option value="">Any metadata status</option>
+                            <option value="overview" data-metadata-field="overview">Missing overview</option>
+                            <option value="genres" data-metadata-field="genres">No genres</option>
+                            <option value="tags" data-metadata-field="tags">No tags</option>
+                            <option value="sortTitle" data-metadata-field="sortTitle">Missing sort title</option>
+                            <option value="contentRating" data-metadata-field="contentRating">Missing content rating</option>
+                            <option value="communityRating" data-metadata-field="communityRating">Missing community rating</option>
+                            <option value="year" data-metadata-field="releaseMetadata">Missing year</option>
+                            <option value="releaseDate" data-metadata-field="releaseMetadata">Missing release date</option>
                         </select>
                     </div>
                     <div class="selectContainer ja-tracking-filter">
@@ -263,7 +294,7 @@
                         <div class="selectContainer">
                             <label class="selectLabel" for="releaseMetadataUpdateMode">Year and release date policy</label>
                             <select is="emby-select" id="releaseMetadataUpdateMode"><option value="0">Replace</option><option value="1">Only if empty</option></select>
-                            <div class="fieldDescription">Uses the earliest eligible member year and its earliest known exact date. Year-only values never become January 1 dates.</div>
+                            <div class="fieldDescription">Uses the earliest eligible member year and the earliest exact release date among members with that year. The date can fall in a different calendar year.</div>
                         </div>
                         <div class="selectContainer">
                             <label class="selectLabel" for="overviewStyle">Overview style</label>
@@ -337,6 +368,16 @@
                         </div>
                     </div>
 
+                    <fieldset class="ja-artwork-settings">
+                        <legend>Collection artwork indicators</legend>
+                        <div class="ja-checks">
+                            <label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" value="Primary" data-monitor-artwork checked><span>Poster</span></label>
+                            <label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" value="Backdrop" data-monitor-artwork checked><span>Backdrop</span></label>
+                            <label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" value="Logo" data-monitor-artwork checked><span>Logo</span></label>
+                            <label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" value="Thumb" data-monitor-artwork><span>Thumbnail</span></label>
+                            <label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" value="Banner" data-monitor-artwork><span>Banner</span></label>
+                        </div>
+                    </fieldset>
                     <div class="ja-actions">
                         <button is="emby-button" type="submit" class="raised button-submit">Save settings</button>
                         <button is="emby-button" type="button" class="raised" id="testConnection">Test connection</button>
@@ -354,6 +395,14 @@
             var loaded = false;
             var openReviewAfterGeneration = false;
             var collectionFieldVisibility = null;
+            var monitoredArtworkTypes = ['Primary', 'Backdrop', 'Logo'];
+            var artworkDefinitions = [
+                { type: 'Primary', label: 'Poster', icon: 'portrait' },
+                { type: 'Backdrop', label: 'Backdrop', icon: 'landscape' },
+                { type: 'Logo', label: 'Logo', icon: 'title' },
+                { type: 'Thumb', label: 'Thumbnail', icon: 'photo' },
+                { type: 'Banner', label: 'Banner', icon: 'flag' }
+            ];
             var collectionStartIndex = 0;
             var collectionPageSize = 30;
             var reviewStartIndex = 0;
@@ -490,6 +539,65 @@
                 return node;
             }
 
+            function appendCollectionArtwork(card, artworkTypes) {
+                if (!Array.isArray(artworkTypes)) { return; }
+
+                var row = element('div', 'ja-artwork');
+                row.setAttribute('role', 'group');
+                row.setAttribute('aria-label', 'Collection artwork');
+                artworkDefinitions.forEach(function (artwork) {
+                    var present = artworkTypes.indexOf(artwork.type) !== -1;
+                    var label = artwork.label + (present ? ' present' : ' missing');
+                    var indicator = element('span', present ? 'ja-artwork-present' : 'ja-artwork-missing');
+                    indicator.title = label;
+                    indicator.tabIndex = 0;
+                    indicator.dataset.artworkType = artwork.type;
+                    indicator.setAttribute('role', 'img');
+                    indicator.setAttribute('aria-label', label);
+                    var icon = element('span', 'material-icons ' + artwork.icon);
+                    icon.setAttribute('aria-hidden', 'true');
+                    var status = element('span', '', present ? '✓' : '×');
+                    status.setAttribute('aria-hidden', 'true');
+                    indicator.appendChild(icon);
+                    indicator.appendChild(status);
+                    row.appendChild(indicator);
+                });
+                updateArtworkVisibility(row);
+                card.appendChild(row);
+            }
+
+            function updateArtworkVisibility(row) {
+                row.hidden = monitoredArtworkTypes.length === 0;
+                row.querySelectorAll('[data-artwork-type]').forEach(function (indicator) {
+                    indicator.hidden = monitoredArtworkTypes.indexOf(indicator.dataset.artworkType) === -1;
+                });
+            }
+
+            function updateArtworkFilter() {
+                var select = byId('collectionArtworkFilter');
+                var previous = select.value;
+                var enabled = monitoredArtworkTypes.length > 0;
+                select.options.length = 1;
+                if (enabled) {
+                    var missingAny = element('option', '', 'Missing any monitored artwork');
+                    missingAny.value = 'MissingAny';
+                    select.appendChild(missingAny);
+                    artworkDefinitions.forEach(function (artwork) {
+                        if (monitoredArtworkTypes.indexOf(artwork.type) === -1) { return; }
+                        var option = element('option', '', 'Missing ' + artwork.label.toLowerCase());
+                        option.value = artwork.type;
+                        select.appendChild(option);
+                    });
+                }
+
+                select.value = enabled && (previous === 'MissingAny' || monitoredArtworkTypes.indexOf(previous) !== -1)
+                    ? previous
+                    : '';
+                select.disabled = !enabled;
+                byId('collectionArtworkFilterContainer').hidden = !enabled;
+                if (select.value !== previous) { collectionStartIndex = 0; }
+            }
+
             function addMetadata(definition, label, content, collectionField) {
                 var term = element('dt', '', label);
                 var description = element('dd', '', content === null || content === undefined || content === '' ? '—' : content);
@@ -499,6 +607,23 @@
                 }
                 definition.appendChild(term);
                 definition.appendChild(description);
+            }
+
+            function updateMetadataFilter() {
+                var select = byId('collectionMetadataFilter');
+                var enabled = false;
+                select.querySelectorAll('[data-metadata-field]').forEach(function (option) {
+                    var available = isCollectionFieldVisible(option.dataset.metadataField);
+                    option.hidden = !available;
+                    option.disabled = !available;
+                    enabled = enabled || available;
+                    if (!available && option.selected) {
+                        select.value = '';
+                        collectionStartIndex = 0;
+                    }
+                });
+                select.disabled = !enabled;
+                byId('collectionMetadataFilterContainer').hidden = !enabled;
             }
 
             function applyCollectionFieldVisibility(root) {
@@ -578,6 +703,8 @@
                 var search = value('collectionSearch').trim();
                 return 'Collections?startIndex=' + collectionStartIndex + '&limit=' + collectionPageSize
                     + '&trackingFilter=' + encodeURIComponent(value('collectionTrackingFilter'))
+                    + '&artworkFilter=' + encodeURIComponent(value('collectionArtworkFilter'))
+                    + '&metadataFilter=' + encodeURIComponent(value('collectionMetadataFilter'))
                     + '&sortOrder=' + encodeURIComponent(value('collectionSortOrder'))
                     + (search ? '&search=' + encodeURIComponent(search) : '');
             }
@@ -619,6 +746,7 @@
                         var card = element('article', 'ja-card ja-collection-card');
                         card.setAttribute('data-collection-card-id', collection.id);
                         card.appendChild(element('h3', '', collection.name));
+                        appendCollectionArtwork(card, collection.artworkTypes);
                         card.appendChild(element('p', 'ja-muted', countLabel(collection.linkedItemCount, 'directly linked item')));
                         appendCollectionActivity(card);
                         var metadata = element('dl', 'ja-meta');
@@ -822,8 +950,14 @@
                 if (queueAllLoading || collectionTotalCount === 0) { return; }
                 var search = value('collectionSearch').trim();
                 var trackingFilter = value('collectionTrackingFilter');
+                var artworkSelect = byId('collectionArtworkFilter');
+                var artworkFilter = artworkSelect.value;
+                var metadataSelect = byId('collectionMetadataFilter');
+                var metadataFilter = metadataSelect.value;
                 if (!window.confirm(
-                    'Queue ' + countLabel(collectionTotalCount, 'collection') + ' matching the current search and activity filter?'
+                    'Queue ' + countLabel(collectionTotalCount, 'collection') + ' matching the current filters?'
+                    + (artworkFilter ? ' Artwork filter: ' + artworkSelect.options[artworkSelect.selectedIndex].text + '.' : '')
+                    + (metadataFilter ? ' Metadata filter: ' + metadataSelect.options[metadataSelect.selectedIndex].text + '.' : '')
                     + ' Jobs continue on the Jellyfin server if this dashboard is closed.'
                     + (checked('skipPendingReviews')
                         ? ' Collections with pending reviews will be skipped.'
@@ -834,6 +968,8 @@
                 queueAllLoading = true;
                 updateQueueAllButton();
                 var path = 'Collections/Queue?trackingFilter=' + encodeURIComponent(trackingFilter)
+                    + '&artworkFilter=' + encodeURIComponent(artworkFilter)
+                    + '&metadataFilter=' + encodeURIComponent(metadataFilter)
                     + '&skipPendingReviews=' + encodeURIComponent(String(checked('skipPendingReviews')))
                     + (search ? '&search=' + encodeURIComponent(search) : '');
                 api(path, { type: 'POST', data: '{}' })
@@ -1292,6 +1428,14 @@
 
             function applySettingsResponse(response) {
                 var config = response.configuration;
+                if (Array.isArray(config.monitoredArtworkTypes)) {
+                    monitoredArtworkTypes = config.monitoredArtworkTypes;
+                }
+                page.querySelectorAll('[data-monitor-artwork]').forEach(function (checkbox) {
+                    checkbox.checked = monitoredArtworkTypes.indexOf(checkbox.value) !== -1;
+                });
+                page.querySelectorAll('.ja-artwork').forEach(updateArtworkVisibility);
+                updateArtworkFilter();
                 collectionFieldVisibility = {
                     overview: Boolean(config.generateOverview),
                     genres: Boolean(config.generateGenres),
@@ -1301,6 +1445,7 @@
                     communityRating: Boolean(config.generateCommunityRating),
                     releaseMetadata: Boolean(config.calculateReleaseMetadata)
                 };
+                updateMetadataFilter();
                 applyCollectionFieldVisibility();
                 syncReviewCardApplyStates();
                 setValue('providerType', enumValue(config.providerType, ['openai', 'anthropic', 'openaicompatible']));
@@ -1373,6 +1518,9 @@
                         useAiForCommunityRating: checked('useAiForCommunityRating'),
                         calculateReleaseMetadata: checked('calculateReleaseMetadata'),
                         openReviewAfterGeneration: checked('openReviewAfterGeneration'),
+                        monitoredArtworkTypes: Array.from(page.querySelectorAll('[data-monitor-artwork]:checked'), function (checkbox) {
+                            return checkbox.value;
+                        }),
                         maximumConcurrentGenerations: numberValue('maximumConcurrentGenerations'),
                         providerRequestDelaySeconds: numberValue('providerRequestDelaySeconds'),
                         overviewUpdateMode: numberValue('overviewUpdateMode'),
@@ -1446,6 +1594,8 @@
                 byId('queueAllCollections').addEventListener('click', queueAllCollections);
                 byId('cancelAllQueued').addEventListener('click', cancelAllQueued);
                 byId('collectionTrackingFilter').addEventListener('change', function () { loadCollections(true); });
+                byId('collectionArtworkFilter').addEventListener('change', function () { loadCollections(true); });
+                byId('collectionMetadataFilter').addEventListener('change', function () { loadCollections(true); });
                 byId('collectionSortOrder').addEventListener('change', function () {
                     saveSelectPreference('collectionSortOrder', 'JellyCAP.collectionSortOrder');
                     loadCollections(true);

@@ -109,6 +109,11 @@ public sealed class CollectionSummary
     public int LinkedItemCount { get; set; }
 
     /// <summary>
+    /// Gets or sets the registered image types on the collection, or null if unavailable.
+    /// </summary>
+    public string[]? ArtworkTypes { get; set; }
+
+    /// <summary>
     /// Gets or sets durable generation and review activity for this collection.
     /// </summary>
     public CollectionGenerationActivity Activity { get; set; } = new();
@@ -257,7 +262,7 @@ public sealed class CollectionContext
     public int? EarliestProductionYear { get; set; }
 
     /// <summary>
-    /// Gets or sets the earliest exact premiere date for a member in the earliest year.
+    /// Gets or sets the earliest exact premiere date among members that supplied the earliest year.
     /// </summary>
     public DateTime? EarliestPremiereDate { get; set; }
 

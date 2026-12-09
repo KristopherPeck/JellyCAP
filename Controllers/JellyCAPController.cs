@@ -255,7 +255,9 @@ public sealed class JellyCAPController : ControllerBase
         [FromQuery] CollectionTrackingFilter trackingFilter = CollectionTrackingFilter.All,
         [FromQuery] CollectionSortOrder sortOrder = CollectionSortOrder.NameAscending,
         [FromQuery] int startIndex = 0,
-        [FromQuery] int limit = 50)
+        [FromQuery] int limit = 50,
+        [FromQuery] string? artworkFilter = null,
+        [FromQuery] string? metadataFilter = null)
     {
         try
         {
@@ -268,7 +270,9 @@ public sealed class JellyCAPController : ControllerBase
                 activity,
                 sortOrder,
                 startIndex,
-                limit);
+                limit,
+                artworkFilter,
+                metadataFilter);
             if (trackingFilter == CollectionTrackingFilter.All && result.Items.Count > 0)
             {
                 var visibleActivity = await _proposalStore.GetCollectionActivityAsync(
@@ -387,12 +391,14 @@ public sealed class JellyCAPController : ControllerBase
         CancellationToken cancellationToken,
         [FromQuery] string? search = null,
         [FromQuery] CollectionTrackingFilter trackingFilter = CollectionTrackingFilter.All,
-        [FromQuery] bool skipPendingReviews = true)
+        [FromQuery] bool skipPendingReviews = true,
+        [FromQuery] string? artworkFilter = null,
+        [FromQuery] string? metadataFilter = null)
     {
         try
         {
             var activity = await _proposalStore.GetCollectionActivityAsync(cancellationToken).ConfigureAwait(false);
-            var collectionIds = _collectionContextService.ListCollectionIds(search, trackingFilter, activity);
+            var collectionIds = _collectionContextService.ListCollectionIds(search, trackingFilter, activity, artworkFilter, metadataFilter);
             var eligibleIds = skipPendingReviews
                 ? collectionIds.Where(collectionId => activity.GetValueOrDefault(collectionId)?.HasPendingReview != true).ToArray()
                 : collectionIds;

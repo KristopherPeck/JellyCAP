@@ -81,6 +81,11 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     public bool OpenReviewAfterGeneration { get; set; }
 
     /// <summary>
+    /// Gets or sets the Jellyfin artwork types shown on collection cards.
+    /// </summary>
+    public string[] MonitoredArtworkTypes { get; set; } = ["Primary", "Backdrop", "Logo"];
+
+    /// <summary>
     /// Gets or sets the maximum number of collection proposals generated concurrently by the server queue.
     /// Additional requests remain durably queued in the plugin database.
     /// </summary>
@@ -212,6 +217,7 @@ public sealed class PluginConfiguration : BasePluginConfiguration
             UseAiForCommunityRating = UseAiForCommunityRating,
             CalculateReleaseMetadata = CalculateReleaseMetadata,
             OpenReviewAfterGeneration = OpenReviewAfterGeneration,
+            MonitoredArtworkTypes = MonitoredArtworkTypes?.ToArray() ?? [],
             MaximumConcurrentGenerations = MaximumConcurrentGenerations,
             ProviderRequestDelaySeconds = ProviderRequestDelaySeconds,
             OverviewUpdateMode = OverviewUpdateMode,

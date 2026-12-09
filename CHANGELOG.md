@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Show configurable artwork indicators on collection cards for registered posters, backdrops, logos, thumbnails, and banners.
+- Filter collections and Queue All by missing monitored artwork. The filter is hidden when artwork monitoring is disabled.
+- Filter collections and Queue All by missing values for enabled metadata fields.
+
+### Fixed
+
+- Preserve exact release dates from the earliest-year collection members when their release date and production year differ.
+
 ## [0.8.0.0] - 2026-11-04
 
 ### Added

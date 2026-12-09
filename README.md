@@ -129,7 +129,7 @@ The server runs two generation jobs concurrently by default. This can be configu
 | Content rating | AI chooses only from exact ratings already found on eligible members |
 | Community rating | Local one-decimal member average, or an optional AI suggestion |
 | Year | Locally calculated from the earliest eligible collection member |
-| Release date | Earliest exact member release date in the calculated collection year; never fabricated from a year-only value |
+| Release date | Earliest exact release date among members that supplied the calculated year, even if the date falls in another calendar year |
 
 When English is selected, JellyCAP checks generated prose for unexpected non-Latin text while allowing official names and titles copied from the source metadata. If no eligible child content rating exists, the collection's current rating is preserved.
 
