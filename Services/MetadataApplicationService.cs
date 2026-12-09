@@ -60,6 +60,11 @@ public sealed class MetadataApplicationService
 
             var proposal = await GetPendingAsync(proposalId, cancellationToken).ConfigureAwait(false);
             var collection = _collectionContextService.GetCollection(proposal.CollectionId);
+            var configuration = SettingsValidator.Validate(
+                Plugin.Instance?.Configuration
+                ?? throw new InvalidOperationException("JellyCAP is not initialized."));
+            EnsureEnabledFields(request, configuration);
+
             var current = MetadataFingerprint.Snapshot(collection);
             var currentFingerprint = proposal.FingerprintVersion switch
             {
@@ -73,10 +78,6 @@ public sealed class MetadataApplicationService
                 throw new StaleProposalException(
                     "The collection metadata changed after this proposal was generated. Review the current metadata or explicitly force the update.");
             }
-
-            var configuration = SettingsValidator.Validate(
-                Plugin.Instance?.Configuration
-                ?? throw new InvalidOperationException("JellyCAP is not initialized."));
 
             var intended = new MetadataSnapshot
             {
@@ -453,6 +454,20 @@ public sealed class MetadataApplicationService
         }
     }
 
+    internal static void EnsureEnabledFields(ApplyProposalRequest request, PluginConfiguration configuration)
+    {
+        if ((request.ApplyOverview && !configuration.GenerateOverview)
+            || (request.ApplyGenres && !configuration.GenerateGenres)
+            || (request.ApplyTags && !configuration.GenerateTags)
+            || (request.ApplySortTitle && !configuration.GenerateSortTitle)
+            || (request.ApplyContentRating && !configuration.GenerateContentRating)
+            || (request.ApplyCommunityRating && !configuration.GenerateCommunityRating)
+            || ((request.ApplyProductionYear || request.ApplyPremiereDate) && !configuration.CalculateReleaseMetadata))
+        {
+            throw new DisabledProposalFieldsException();
+        }
+    }
+
     private static ApplyProposalRequest CreateApplyGeneratedRequest(
         MetadataProposal proposal,
         PluginConfiguration configuration)
@@ -492,6 +507,7 @@ public sealed class MetadataApplicationService
         {
             StaleProposalException => "The collection metadata changed after this proposal was generated.",
             KeyNotFoundException => "The proposal or its collection no longer exists.",
+            DisabledProposalFieldsException => exception.Message,
             ArgumentException => "The proposal contains a value that cannot be applied.",
             _ => $"The proposal could not be applied. See the Jellyfin log with error reference {errorReference}."
         };
@@ -568,6 +584,11 @@ public sealed class MetadataApplicationService
             .Take(maximumItems)
             .ToArray();
     }
+}
+
+internal sealed class DisabledProposalFieldsException()
+    : InvalidOperationException("One or more selected fields are now disabled in Settings. Reload the dashboard and select only enabled fields.")
+{
 }
 
 /// <summary>

@@ -16,8 +16,6 @@ namespace Jellyfin.Plugin.JellyCAP.Controllers;
 [Route("JellyCAP")]
 public sealed class JellyCAPController : ControllerBase
 {
-    private static readonly SemaphoreSlim SettingsUpdateGate = new(1, 1);
-
     private readonly CollectionContextService _collectionContextService;
     private readonly MetadataApplicationService _metadataApplicationService;
     private readonly ProposalService _proposalService;
@@ -54,20 +52,30 @@ public sealed class JellyCAPController : ControllerBase
     [ProducesResponseType<SettingsResponse>(StatusCodes.Status200OK)]
     public async Task<ActionResult<SettingsResponse>> GetSettings(CancellationToken cancellationToken)
     {
+        await _secretStore.SettingsGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return Ok(await ReadSettingsAsync(cancellationToken).ConfigureAwait(false));
+        }
+        finally
+        {
+            _secretStore.SettingsGate.Release();
+        }
+    }
+
+    private async Task<SettingsResponse> ReadSettingsAsync(CancellationToken cancellationToken)
+    {
         var configuration = Plugin.Instance?.Configuration
             ?? throw new InvalidOperationException("JellyCAP is not initialized.");
-        var safeEnvironmentVariable = SettingsValidator.IsAllowedApiKeyEnvironmentVariable(configuration)
-            ? configuration.ApiKeyEnvironmentVariable
-            : string.Empty;
         var (apiKey, source) = await _secretStore.ResolveAsync(
-            safeEnvironmentVariable,
+            configuration,
             cancellationToken).ConfigureAwait(false);
-        return Ok(new SettingsResponse
+        return new SettingsResponse
         {
             Configuration = configuration.Copy(),
             HasApiKey = !string.IsNullOrWhiteSpace(apiKey),
             ApiKeySource = source
-        });
+        };
     }
 
     /// <summary>
@@ -82,7 +90,7 @@ public sealed class JellyCAPController : ControllerBase
         [FromBody] SettingsUpdateRequest request,
         CancellationToken cancellationToken)
     {
-        await SettingsUpdateGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _secretStore.SettingsGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         var settingsCommitted = false;
         try
         {
@@ -93,10 +101,43 @@ public sealed class JellyCAPController : ControllerBase
             var plugin = Plugin.Instance
                 ?? throw new InvalidOperationException("JellyCAP is not initialized.");
             var previousConfiguration = plugin.Configuration.Copy();
+            var destination = SecretStore.GetDestination(configuration);
+            var destinationChanged = !string.Equals(
+                destination, SecretStore.GetDestination(previousConfiguration), StringComparison.Ordinal);
+            if (destinationChanged
+                && !string.IsNullOrWhiteSpace(configuration.ApiKeyEnvironmentVariable)
+                && string.Equals(configuration.ApiKeyEnvironmentVariable, previousConfiguration.ApiKeyEnvironmentVariable?.Trim(),
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            {
+                return BadRequest(new ProblemDetails
+                {
+                    Title = "Choose an environment variable for the new provider destination",
+                    Detail = "Select a different API key environment variable or clear the environment variable setting before changing the provider endpoint."
+                });
+            }
+
             var changesStoredKey = request.ClearStoredApiKey || replacementApiKey is not null;
-            var previousStoredKey = changesStoredKey
+            var previousStoredKey = changesStoredKey || destinationChanged
                 ? await _secretStore.CaptureStoredKeyAsync(cancellationToken).ConfigureAwait(false)
                 : null;
+            if (destinationChanged && previousStoredKey is not null && !changesStoredKey)
+            {
+                return BadRequest(new ProblemDetails
+                {
+                    Title = "Choose a credential for the new provider destination",
+                    Detail = "Enter a key for the new provider endpoint or select Remove stored API key when saving."
+                });
+            }
+
+            if (replacementApiKey is not null && destination is null)
+            {
+                return BadRequest(new ProblemDetails
+                {
+                    Title = "Provider endpoint required",
+                    Detail = "Configure a provider endpoint before saving an API key."
+                });
+            }
+
             var configurationUpdateAttempted = false;
 
             try
@@ -104,7 +145,11 @@ public sealed class JellyCAPController : ControllerBase
                 if (replacementApiKey is not null)
                 {
                     // Replacement supersedes the clear flag so the existing key is never deleted first.
-                    await _secretStore.WriteAsync(replacementApiKey, cancellationToken).ConfigureAwait(false);
+                    await _secretStore.WriteAsync(new SecretStore.StoredCredential
+                    {
+                        ApiKey = replacementApiKey,
+                        Destination = destination
+                    }, cancellationToken).ConfigureAwait(false);
                 }
                 else if (request.ClearStoredApiKey)
                 {
@@ -121,7 +166,14 @@ public sealed class JellyCAPController : ControllerBase
                 {
                     try
                     {
-                        await _secretStore.RestoreStoredKeyAsync(previousStoredKey, CancellationToken.None).ConfigureAwait(false);
+                        if (previousStoredKey is null)
+                        {
+                            await _secretStore.ClearAsync(CancellationToken.None).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await _secretStore.WriteAsync(previousStoredKey, CancellationToken.None).ConfigureAwait(false);
+                        }
                     }
                     catch (Exception rollbackException)
                     {
@@ -158,7 +210,7 @@ public sealed class JellyCAPController : ControllerBase
                 _logger.LogWarning(exception, "JellyCAP settings were saved, but completed proposal retention could not run.");
             }
 
-            return await GetSettings(cancellationToken).ConfigureAwait(false);
+            return Ok(await ReadSettingsAsync(cancellationToken).ConfigureAwait(false));
         }
         catch (ArgumentException exception) when (!settingsCommitted)
         {
@@ -190,7 +242,7 @@ public sealed class JellyCAPController : ControllerBase
         }
         finally
         {
-            SettingsUpdateGate.Release();
+            _secretStore.SettingsGate.Release();
         }
     }
 
@@ -223,6 +275,12 @@ public sealed class JellyCAPController : ControllerBase
         catch (ProviderRequestException exception)
         {
             _logger.LogWarning(exception, "JellyCAP provider connection test was rejected by the configured endpoint.");
+            return StatusCode(
+                StatusCodes.Status502BadGateway,
+                new ConnectionTestResponse { Success = false, Message = exception.Message });
+        }
+        catch (ProviderCredentialException exception)
+        {
             return StatusCode(
                 StatusCodes.Status502BadGateway,
                 new ConnectionTestResponse { Success = false, Message = exception.Message });
@@ -540,6 +598,14 @@ public sealed class JellyCAPController : ControllerBase
             {
                 Title = "Proposal is stale",
                 Detail = "The collection metadata changed after this proposal was generated. Review the current metadata before forcing an update."
+            });
+        }
+        catch (DisabledProposalFieldsException exception)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Selected fields are disabled",
+                Detail = exception.Message
             });
         }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)

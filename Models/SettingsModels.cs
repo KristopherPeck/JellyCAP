@@ -18,7 +18,7 @@ public sealed class SettingsResponse
     public bool HasApiKey { get; set; }
 
     /// <summary>
-    /// Gets or sets the source of the effective key: environment, stored, or none.
+    /// Gets or sets the source of the effective key or the reason a stored key is unavailable.
     /// </summary>
     public string ApiKeySource { get; set; } = "none";
 }

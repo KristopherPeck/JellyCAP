@@ -210,6 +210,7 @@ public sealed class GenerationQueueService : BackgroundService
         return exception switch
         {
             ProviderRequestException => exception.Message,
+            ProviderCredentialException => exception.Message,
             KeyNotFoundException => "The collection no longer exists or is not available.",
             GenerationCapacityException => "The provider request limit was in use. The job can be queued again.",
             _ => $"Generation failed. See the Jellyfin log with error reference {errorReference}."

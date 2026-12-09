@@ -155,6 +155,8 @@ Custom endpoints must use HTTPS unless they are loopback addresses or the admini
 
 API keys may be saved in the plugin data directory or supplied through an environment variable. Stored keys are written as plaintext JSON and rely on the operating system permissions protecting Jellyfin's plugin data directory; JellyCAP does not encrypt them at rest. If you do not want JellyCAP to write a credential to disk, use an environment variable instead. Environment variables take precedence. Dedicated variables must use the `JELLYCAP_` prefix; `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` are accepted only with their matching provider and default endpoint.
 
+Stored API keys are tied to the saved provider protocol and endpoint. To change either, enter a replacement key or select **Remove stored API key when saving**. If an environment variable is configured, choose a variable for the new destination or clear the setting. After upgrading from a version that saved keys without a destination, re-enter or remove the old stored key in Settings.
+
 ### API key environment variables
 
 Environment variables belong to the Jellyfin server process, not the browser or the administrator account opening the dashboard. Set the variable before Jellyfin starts, restart the Jellyfin server or service, and enter only its name in JellyCAP's **API key environment variable** setting. Leave the API key field blank; after saving, JellyCAP should report the key source as `environment`. You may then select **Remove stored API key when saving** if an older key was saved on disk.

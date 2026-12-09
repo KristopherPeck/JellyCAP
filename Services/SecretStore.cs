@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Jellyfin.Plugin.JellyCAP.Configuration;
 
 namespace Jellyfin.Plugin.JellyCAP.Services;
 
@@ -16,16 +17,22 @@ public sealed class SecretStore
 
     private readonly SemaphoreSlim _gate = new(1, 1);
 
+    // Settings and credential snapshots share this lock. Network requests never hold it.
+    internal SemaphoreSlim SettingsGate { get; } = new(1, 1);
+
     /// <summary>
     /// Resolves the effective API key and its source.
     /// </summary>
-    /// <param name="environmentVariable">Optional environment variable name.</param>
+    /// <param name="configuration">The configuration snapshot that will use the credential.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The key and its source.</returns>
-    public async Task<(string Key, string Source)> ResolveAsync(
-        string? environmentVariable,
+    internal async Task<(string Key, string Source)> ResolveAsync(
+        PluginConfiguration configuration,
         CancellationToken cancellationToken)
     {
+        var environmentVariable = SettingsValidator.IsAllowedApiKeyEnvironmentVariable(configuration)
+            ? configuration.ApiKeyEnvironmentVariable
+            : null;
         if (!string.IsNullOrWhiteSpace(environmentVariable))
         {
             var environmentKey = Environment.GetEnvironmentVariable(environmentVariable.Trim());
@@ -35,26 +42,52 @@ public sealed class SecretStore
             }
         }
 
-        var storedKey = await ReadStoredKeyAsync(cancellationToken).ConfigureAwait(false);
-        return string.IsNullOrWhiteSpace(storedKey)
-            ? (string.Empty, "none")
-            : (storedKey, "stored");
+        var storedKey = await CaptureStoredKeyAsync(cancellationToken).ConfigureAwait(false);
+        return ResolveStoredCredential(storedKey, configuration);
     }
 
-    /// <summary>
-    /// Replaces the stored provider API key.
-    /// </summary>
-    /// <param name="apiKey">The new API key.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    public async Task WriteAsync(string apiKey, CancellationToken cancellationToken)
+    internal static (string Key, string Source) ResolveStoredCredential(
+        StoredCredential? storedKey,
+        PluginConfiguration configuration)
     {
-        var validatedApiKey = ValidateApiKey(apiKey);
+        if (storedKey is null)
+        {
+            return (string.Empty, "none");
+        }
+
+        if (string.IsNullOrEmpty(storedKey.Destination))
+        {
+            return (string.Empty, "stored-unbound");
+        }
+
+        return string.Equals(storedKey.Destination, GetDestination(configuration), StringComparison.Ordinal)
+            ? (storedKey.ApiKey, "stored")
+            : (string.Empty, "stored-mismatch");
+    }
+
+    internal static string? GetDestination(PluginConfiguration configuration)
+    {
+        if (!Enum.IsDefined(configuration.ProviderType)
+            || (string.IsNullOrWhiteSpace(configuration.Endpoint)
+                ? configuration.ProviderType == AiProviderType.OpenAiCompatible
+                : !Uri.TryCreate(configuration.Endpoint.Trim(), UriKind.Absolute, out var endpoint)
+                    || (endpoint.Scheme != Uri.UriSchemeHttp && endpoint.Scheme != Uri.UriSchemeHttps)
+                    || endpoint.UserInfo.Length > 0 || endpoint.Query.Length > 0 || endpoint.Fragment.Length > 0))
+        {
+            return null;
+        }
+
+        return $"{configuration.ProviderType}:{AiProviderClient.GetEndpoint(configuration).AbsoluteUri}";
+    }
+
+    internal async Task WriteAsync(StoredCredential credential, CancellationToken cancellationToken)
+    {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var path = GetSecretPath();
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var payload = JsonSerializer.Serialize(new SecretDocument { ApiKey = validatedApiKey }, JsonOptions);
+            var payload = JsonSerializer.Serialize(credential, JsonOptions);
             await WriteAtomicallyAsync(path, payload, cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -88,23 +121,7 @@ public sealed class SecretStore
     /// Captures the stored credential so a multi-store settings update can be rolled back.
     /// Environment-provided credentials are intentionally excluded.
     /// </summary>
-    internal async Task<string?> CaptureStoredKeyAsync(CancellationToken cancellationToken)
-    {
-        var storedKey = await ReadStoredKeyAsync(cancellationToken).ConfigureAwait(false);
-        return string.IsNullOrWhiteSpace(storedKey) ? null : storedKey;
-    }
-
-    /// <summary>
-    /// Restores a previously captured stored credential.
-    /// </summary>
-    internal Task RestoreStoredKeyAsync(string? apiKey, CancellationToken cancellationToken)
-    {
-        return string.IsNullOrWhiteSpace(apiKey)
-            ? ClearAsync(cancellationToken)
-            : WriteAsync(apiKey, cancellationToken);
-    }
-
-    private async Task<string> ReadStoredKeyAsync(CancellationToken cancellationToken)
+    internal async Task<StoredCredential?> CaptureStoredKeyAsync(CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -112,13 +129,19 @@ public sealed class SecretStore
             var path = GetSecretPath();
             if (!File.Exists(path))
             {
-                return string.Empty;
+                return null;
             }
 
             ApplyRestrictedPermissions(path);
             var payload = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
-            var apiKey = JsonSerializer.Deserialize<SecretDocument>(payload, JsonOptions)?.ApiKey;
-            return string.IsNullOrWhiteSpace(apiKey) ? string.Empty : ValidateApiKey(apiKey);
+            var credential = JsonSerializer.Deserialize<StoredCredential>(payload, JsonOptions);
+            if (string.IsNullOrWhiteSpace(credential?.ApiKey))
+            {
+                return null;
+            }
+
+            credential.ApiKey = ValidateApiKey(credential.ApiKey);
+            return credential;
         }
         finally
         {
@@ -138,16 +161,33 @@ public sealed class SecretStore
         CancellationToken cancellationToken)
     {
         var temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var created = false;
         try
         {
-            await File.WriteAllTextAsync(temporary, content, cancellationToken).ConfigureAwait(false);
-            ApplyRestrictedPermissions(temporary);
+            var options = new FileStreamOptions
+            {
+                Access = FileAccess.Write,
+                Mode = FileMode.CreateNew,
+                Share = FileShare.None,
+                Options = FileOptions.Asynchronous
+            };
+            if (!OperatingSystem.IsWindows())
+            {
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            }
+
+            await using (var stream = new FileStream(temporary, options))
+            {
+                created = true;
+                await using var writer = new StreamWriter(stream);
+                await writer.WriteAsync(content.AsMemory(), cancellationToken).ConfigureAwait(false);
+            }
 
             File.Move(temporary, destination, true);
         }
         finally
         {
-            if (File.Exists(temporary))
+            if (created && File.Exists(temporary))
             {
                 File.Delete(temporary);
             }
@@ -179,9 +219,16 @@ public sealed class SecretStore
         }
     }
 
-    private sealed class SecretDocument
+    internal sealed class StoredCredential
     {
         public string ApiKey { get; set; } = string.Empty;
+
+        public string? Destination { get; set; }
     }
+}
+
+internal sealed class ProviderCredentialException()
+    : InvalidOperationException("The stored API key is not assigned to this provider endpoint. Re-enter the key, configure an environment variable, or remove the stored key in Settings.")
+{
 }
 

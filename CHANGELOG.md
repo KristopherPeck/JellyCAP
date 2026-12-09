@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- Bind saved API keys to their provider and endpoint, read credentials with the matching settings snapshot, and create temporary credential files with owner-only permissions on Unix.
+- Enforce enabled metadata fields on the server during individual and bulk approval.
+
 ### Added
 
 - Show configurable artwork indicators on collection cards for registered posters, backdrops, logos, thumbnails, and banners.
@@ -13,6 +18,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Filter collections and Queue All by missing values for enabled metadata fields.
 
 ### Fixed
+
+- Discard outdated collection results and enable Queue All only after the current filters load successfully.
+- Preserve provider HTTP error reporting for non-object JSON responses.
+- Enable Test connection only when the displayed settings match the saved provider configuration and its credential requirements.
 
 - Preserve exact release dates from the earliest-year collection members when their release date and production year differ.
 

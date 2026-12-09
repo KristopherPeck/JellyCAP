@@ -94,7 +94,7 @@ public sealed class AiProviderClient
         string prompt,
         CancellationToken cancellationToken)
     {
-        var endpoint = BuildEndpoint(configuration.Endpoint, "https://api.openai.com/v1/responses", "responses");
+        var endpoint = GetEndpoint(configuration);
         var payload = new
         {
             model = configuration.Model,
@@ -149,7 +149,7 @@ public sealed class AiProviderClient
         string prompt,
         CancellationToken cancellationToken)
     {
-        var endpoint = BuildEndpoint(configuration.Endpoint, "https://api.anthropic.com/v1/messages", "messages");
+        var endpoint = GetEndpoint(configuration);
         var payload = new
         {
             model = configuration.Model,
@@ -189,7 +189,7 @@ public sealed class AiProviderClient
         string prompt,
         CancellationToken cancellationToken)
     {
-        var endpoint = BuildEndpoint(configuration.Endpoint, string.Empty, "chat/completions");
+        var endpoint = GetEndpoint(configuration);
         var messages = new[]
         {
             new
@@ -314,6 +314,17 @@ public sealed class AiProviderClient
         }
 
         return Encoding.UTF8.GetString(output.GetBuffer(), 0, checked((int)output.Length));
+    }
+
+    internal static Uri GetEndpoint(PluginConfiguration configuration)
+    {
+        return configuration.ProviderType switch
+        {
+            AiProviderType.OpenAi => BuildEndpoint(configuration.Endpoint, "https://api.openai.com/v1/responses", "responses"),
+            AiProviderType.Anthropic => BuildEndpoint(configuration.Endpoint, "https://api.anthropic.com/v1/messages", "messages"),
+            AiProviderType.OpenAiCompatible => BuildEndpoint(configuration.Endpoint, string.Empty, "chat/completions"),
+            _ => throw new InvalidOperationException("Unsupported AI provider type.")
+        };
     }
 
     private static Uri BuildEndpoint(string configured, string defaultEndpoint, string suffix)
@@ -563,13 +574,19 @@ public sealed class AiProviderClient
             : trimmed;
     }
 
-    private static string GetSafeProviderErrorDetail(string body, string apiKey)
+    internal static string GetSafeProviderErrorDetail(string body, string apiKey)
     {
         var detail = body;
         try
         {
             using var document = JsonDocument.Parse(body);
             var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                // Keep arbitrary JSON payloads out of the HTTP error message.
+                return string.Empty;
+            }
+
             if (root.TryGetProperty("error", out var error))
             {
                 detail = error.ValueKind == JsonValueKind.Object

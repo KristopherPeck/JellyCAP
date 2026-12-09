@@ -38,9 +38,7 @@ public sealed class ProposalService
     /// <returns>A pending proposal, or a completed unchanged result when no metadata differs.</returns>
     public async Task<MetadataProposal> GenerateAsync(Guid collectionId, CancellationToken cancellationToken)
     {
-        var configuration = SettingsValidator.Validate(
-            Plugin.Instance?.Configuration
-            ?? throw new InvalidOperationException("JellyCAP is not initialized."));
+        var (configuration, apiKey) = await CaptureProviderSettingsAsync(false, cancellationToken).ConfigureAwait(false);
         var collection = _collectionContextService.GetCollection(collectionId);
         var original = MetadataFingerprint.Snapshot(collection);
         var originalFingerprint = MetadataFingerprint.Compute(original);
@@ -57,9 +55,6 @@ public sealed class ProposalService
             await EnterProviderGateAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                var (apiKey, _) = await _secretStore.ResolveAsync(
-                    configuration.ApiKeyEnvironmentVariable,
-                    cancellationToken).ConfigureAwait(false);
                 await WaitForProviderRequestDelayAsync(
                     configuration.ProviderRequestDelaySeconds,
                     cancellationToken).ConfigureAwait(false);
@@ -145,23 +140,10 @@ public sealed class ProposalService
     /// <param name="cancellationToken">Cancellation token.</param>
     public async Task TestConnectionAsync(CancellationToken cancellationToken)
     {
-        var configuration = (Plugin.Instance?.Configuration
-            ?? throw new InvalidOperationException("JellyCAP is not initialized.")).Copy();
-        configuration.GenerateOverview = true;
-        configuration.GenerateGenres = false;
-        configuration.GenerateTags = false;
-        configuration.GenerateSortTitle = false;
-        configuration.GenerateContentRating = false;
-        configuration.GenerateCommunityRating = false;
-        configuration.CalculateReleaseMetadata = false;
-        configuration = SettingsValidator.Validate(configuration);
-        configuration.MaximumOverviewCharacters = 100;
+        var (configuration, apiKey) = await CaptureProviderSettingsAsync(true, cancellationToken).ConfigureAwait(false);
         await EnterProviderGateAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var (apiKey, _) = await _secretStore.ResolveAsync(
-                configuration.ApiKeyEnvironmentVariable,
-                cancellationToken).ConfigureAwait(false);
             var context = new CollectionContext
             {
                 CollectionName = "Connection test",
@@ -184,6 +166,47 @@ public sealed class ProposalService
         finally
         {
             ProviderGate.Release();
+        }
+    }
+
+    private async Task<(PluginConfiguration Configuration, string ApiKey)> CaptureProviderSettingsAsync(
+        bool connectionTest,
+        CancellationToken cancellationToken)
+    {
+        await _secretStore.SettingsGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var configuration = (Plugin.Instance?.Configuration
+                ?? throw new InvalidOperationException("JellyCAP is not initialized.")).Copy();
+            if (connectionTest)
+            {
+                configuration.GenerateOverview = true;
+                configuration.GenerateGenres = false;
+                configuration.GenerateTags = false;
+                configuration.GenerateSortTitle = false;
+                configuration.GenerateContentRating = false;
+                configuration.GenerateCommunityRating = false;
+                configuration.CalculateReleaseMetadata = false;
+                configuration.MaximumOverviewCharacters = 100;
+            }
+
+            configuration = SettingsValidator.Validate(configuration);
+            if (!UsesAi(configuration))
+            {
+                return (configuration, string.Empty);
+            }
+
+            var (key, source) = await _secretStore.ResolveAsync(configuration, cancellationToken).ConfigureAwait(false);
+            if (source is "stored-unbound" or "stored-mismatch")
+            {
+                throw new ProviderCredentialException();
+            }
+
+            return (configuration, key);
+        }
+        finally
+        {
+            _secretStore.SettingsGate.Release();
         }
     }
 

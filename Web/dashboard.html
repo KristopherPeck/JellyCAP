@@ -202,7 +202,7 @@
                         </div>
                         <div class="inputContainer">
                             <label class="inputLabel inputLabelUnfocused" for="apiKey">API key</label>
-                            <input is="emby-input" id="apiKey" type="password" autocomplete="new-password" placeholder="Leave blank to preserve">
+                            <input is="emby-input" id="apiKey" type="password" autocomplete="new-password" placeholder="Leave blank to keep the key for this endpoint">
                             <div id="apiKeyStatus" class="fieldDescription"></div>
                         </div>
                         <div class="inputContainer">
@@ -380,9 +380,10 @@
                     </fieldset>
                     <div class="ja-actions">
                         <button is="emby-button" type="submit" class="raised button-submit">Save settings</button>
-                        <button is="emby-button" type="button" class="raised" id="testConnection">Test connection</button>
+                        <button is="emby-button" type="button" class="raised" id="testConnection" aria-describedby="testConnectionHint" disabled>Test connection</button>
                         <div id="settingsMessage" class="ja-message ja-inline-status" role="status" aria-live="polite"></div>
                     </div>
+                    <div id="testConnectionHint" class="fieldDescription" aria-live="polite">Load saved settings to test the connection.</div>
                 </form>
             </section>
         </div>
@@ -393,6 +394,9 @@
             'use strict';
             var page = document.getElementById('JellyCAPPage');
             var loaded = false;
+            var savedSettings = null;
+            var savedConnectionIssue = '';
+            var settingsBusy = false;
             var openReviewAfterGeneration = false;
             var collectionFieldVisibility = null;
             var monitoredArtworkTypes = ['Primary', 'Backdrop', 'Logo'];
@@ -409,6 +413,8 @@
             var reviewPageSize = 25;
             var maximumConcurrentGenerations = 2;
             var collectionTotalCount = 0;
+            var collectionLoadId = 0;
+            var loadedCollectionFilters = null;
             var pendingReviewCount = 0;
             var queuedGenerationCount = 0;
             var queueAllLoading = false;
@@ -699,18 +705,21 @@
                 if (panelId === 'settingsPanel') { loadSettings(); }
             }
 
-            function collectionListPath() {
+            function collectionFilterQuery() {
                 var search = value('collectionSearch').trim();
-                return 'Collections?startIndex=' + collectionStartIndex + '&limit=' + collectionPageSize
-                    + '&trackingFilter=' + encodeURIComponent(value('collectionTrackingFilter'))
+                return 'trackingFilter=' + encodeURIComponent(value('collectionTrackingFilter'))
                     + '&artworkFilter=' + encodeURIComponent(value('collectionArtworkFilter'))
                     + '&metadataFilter=' + encodeURIComponent(value('collectionMetadataFilter'))
-                    + '&sortOrder=' + encodeURIComponent(value('collectionSortOrder'))
                     + (search ? '&search=' + encodeURIComponent(search) : '');
             }
 
             function loadCollections(resetPage, preserveScroll) {
                 if (resetPage) { collectionStartIndex = 0; }
+                var loadId = ++collectionLoadId;
+                var filters = collectionFilterQuery();
+                loadedCollectionFilters = null;
+                collectionTotalCount = 0;
+                updateQueueAllButton();
                 var scrollState = preserveScroll
                     ? { windowTop: window.pageYOffset, pageTop: page.scrollTop }
                     : null;
@@ -719,10 +728,11 @@
                     list.textContent = '';
                     list.appendChild(element('p', 'ja-muted', 'Loading collections…'));
                 }
-                return api(collectionListPath()).then(function (result) {
+                var path = 'Collections?startIndex=' + collectionStartIndex + '&limit=' + collectionPageSize
+                    + '&sortOrder=' + encodeURIComponent(value('collectionSortOrder')) + '&' + filters;
+                return api(path).then(function (result) {
+                    if (loadId !== collectionLoadId) { return; }
                     var collections = result.items || [];
-                    collectionTotalCount = result.totalCount;
-                    updateQueueAllButton();
                     if (!collections.length && collectionStartIndex > 0 && collectionStartIndex >= result.totalCount) {
                         collectionStartIndex = Math.max(0, collectionStartIndex - collectionPageSize);
                         return loadCollections(false, preserveScroll);
@@ -786,13 +796,21 @@
                         list.appendChild(card);
                         updateCollectionActivity(card, collection.activity || {});
                     });
+                    loadedCollectionFilters = filters;
+                    collectionTotalCount = result.totalCount;
+                    updateQueueAllButton();
                     if (scrollState) {
                         window.requestAnimationFrame(function () {
+                            if (loadId !== collectionLoadId) { return; }
                             window.scrollTo(0, scrollState.windowTop);
                             page.scrollTop = scrollState.pageTop;
                         });
                     }
                 }).catch(function (error) {
+                    if (loadId !== collectionLoadId) { return; }
+                    loadedCollectionFilters = null;
+                    collectionTotalCount = 0;
+                    updateQueueAllButton();
                     list.textContent = '';
                     message(errorText(error), 'error');
                 });
@@ -929,7 +947,7 @@
 
             function updateQueueAllButton() {
                 var button = byId('queueAllCollections');
-                var busy = queueAllLoading || collectionTotalCount === 0;
+                var busy = queueAllLoading || collectionTotalCount === 0 || loadedCollectionFilters !== collectionFilterQuery();
                 button.disabled = busy;
                 button.setAttribute('aria-disabled', String(busy));
                 button.setAttribute('aria-busy', String(queueAllLoading));
@@ -947,9 +965,8 @@
             }
 
             function queueAllCollections() {
-                if (queueAllLoading || collectionTotalCount === 0) { return; }
-                var search = value('collectionSearch').trim();
-                var trackingFilter = value('collectionTrackingFilter');
+                var filters = collectionFilterQuery();
+                if (queueAllLoading || collectionTotalCount === 0 || loadedCollectionFilters !== filters) { return; }
                 var artworkSelect = byId('collectionArtworkFilter');
                 var artworkFilter = artworkSelect.value;
                 var metadataSelect = byId('collectionMetadataFilter');
@@ -967,11 +984,8 @@
 
                 queueAllLoading = true;
                 updateQueueAllButton();
-                var path = 'Collections/Queue?trackingFilter=' + encodeURIComponent(trackingFilter)
-                    + '&artworkFilter=' + encodeURIComponent(artworkFilter)
-                    + '&metadataFilter=' + encodeURIComponent(metadataFilter)
-                    + '&skipPendingReviews=' + encodeURIComponent(String(checked('skipPendingReviews')))
-                    + (search ? '&search=' + encodeURIComponent(search) : '');
+                var path = 'Collections/Queue?' + filters
+                    + '&skipPendingReviews=' + encodeURIComponent(String(checked('skipPendingReviews')));
                 api(path, { type: 'POST', data: '{}' })
                     .then(function (result) {
                         monitorQueueForReview = monitorQueueForReview || result.queuedCount > 0;
@@ -1428,6 +1442,8 @@
 
             function applySettingsResponse(response) {
                 var config = response.configuration;
+                var previousArtworkTypes = monitoredArtworkTypes.join(',');
+                var previousFilters = collectionFilterQuery();
                 if (Array.isArray(config.monitoredArtworkTypes)) {
                     monitoredArtworkTypes = config.monitoredArtworkTypes;
                 }
@@ -1446,6 +1462,14 @@
                     releaseMetadata: Boolean(config.calculateReleaseMetadata)
                 };
                 updateMetadataFilter();
+                if (previousFilters !== collectionFilterQuery()
+                    || (value('collectionArtworkFilter') === 'MissingAny' && previousArtworkTypes !== monitoredArtworkTypes.join(','))) {
+                    ++collectionLoadId;
+                    loadedCollectionFilters = null;
+                    collectionTotalCount = 0;
+                    if (!byId('collectionsPanel').hidden) { loadCollections(true); }
+                }
+                updateQueueAllButton();
                 applyCollectionFieldVisibility();
                 syncReviewCardApplyStates();
                 setValue('providerType', enumValue(config.providerType, ['openai', 'anthropic', 'openaicompatible']));
@@ -1492,13 +1516,38 @@
                 byId('apiKeyStatus').textContent = response.hasApiKey
                     ? 'A usable key is configured (' + response.apiKeySource + ').'
                     : 'No API key is configured. A key may be optional for a local compatible endpoint.';
+                if (response.apiKeySource === 'stored-unbound' || response.apiKeySource === 'stored-mismatch') {
+                    byId('apiKeyStatus').textContent = 'The stored API key is not assigned to this provider endpoint. Re-enter it, configure an environment variable, or remove the stored key.';
+                }
+                var compatibleProvider = value('providerType') === '2';
+                if (!value('model').trim()) {
+                    savedConnectionIssue = 'Set a model and save settings to test the connection.';
+                } else if (compatibleProvider && !value('endpoint').trim()) {
+                    savedConnectionIssue = 'Set an endpoint and save settings to test the connection.';
+                } else if (response.apiKeySource === 'stored-unbound' || response.apiKeySource === 'stored-mismatch') {
+                    savedConnectionIssue = 'Update or remove the stored API key and save settings to test the connection.';
+                } else if (!response.hasApiKey && !compatibleProvider) {
+                    savedConnectionIssue = 'Configure an API key and save settings to test the connection.';
+                } else {
+                    savedConnectionIssue = '';
+                }
+                savedSettings = JSON.stringify(settingsPayload().configuration);
+                updateTestConnectionButton();
             }
 
             function loadSettings() {
+                if (settingsBusy) { return; }
+                settingsBusy = true;
+                savedSettings = null;
+                updateTestConnectionButton();
                 settingsMessage('');
                 return api('Settings')
                     .then(applySettingsResponse)
-                    .catch(function (error) { settingsMessage(errorText(error), 'error'); });
+                    .catch(function (error) { settingsMessage(errorText(error), 'error'); })
+                    .finally(function () {
+                        settingsBusy = false;
+                        updateTestConnectionButton();
+                    });
             }
 
             function settingsPayload() {
@@ -1548,8 +1597,33 @@
                 };
             }
 
+            function updateTestConnectionButton() {
+                var button = byId('testConnection');
+                var hint = '';
+                if (settingsBusy) {
+                    hint = 'Wait for settings to finish loading or saving.';
+                } else if (savedSettings === null) {
+                    hint = 'Load or save settings to test the connection.';
+                } else {
+                    var current = settingsPayload();
+                    hint = current.apiKey !== null || current.clearStoredApiKey
+                        || JSON.stringify(current.configuration) !== savedSettings
+                        ? 'Save your changes to test the connection.'
+                        : savedConnectionIssue;
+                }
+
+                button.disabled = Boolean(hint) || Boolean(button.dataset.originalLabel);
+                var hintElement = byId('testConnectionHint');
+                if (hintElement.textContent !== hint) { hintElement.textContent = hint; }
+                hintElement.hidden = !hint;
+            }
+
             function saveSettings(event) {
                 event.preventDefault();
+                if (settingsBusy) { return; }
+                settingsBusy = true;
+                savedSettings = null;
+                updateTestConnectionButton();
                 Dashboard.showLoadingMsg();
                 settingsMessage('Saving settings…');
                 api('Settings', { type: 'PUT', data: JSON.stringify(settingsPayload()) })
@@ -1558,16 +1632,25 @@
                         settingsMessage('Settings saved.', 'success');
                     })
                     .catch(function (error) { settingsMessage(errorText(error), 'error'); })
-                    .finally(function () { Dashboard.hideLoadingMsg(); });
+                    .finally(function () {
+                        settingsBusy = false;
+                        updateTestConnectionButton();
+                        Dashboard.hideLoadingMsg();
+                    });
             }
 
             function testConnection(button) {
+                updateTestConnectionButton();
+                if (button.disabled) { return; }
                 setBusy(button, true, 'Testing…');
                 settingsMessage('Testing provider connection…');
                 api('Settings/Test', { type: 'POST', data: '{}' })
                     .then(function (result) { settingsMessage(result.message, result.success ? 'success' : 'error'); })
                     .catch(function (error) { settingsMessage('Provider connection failed: ' + errorText(error), 'error'); })
-                    .finally(function () { setBusy(button, false); });
+                    .finally(function () {
+                        setBusy(button, false);
+                        updateTestConnectionButton();
+                    });
             }
 
             function initialize() {
@@ -1596,6 +1679,7 @@
                 byId('collectionTrackingFilter').addEventListener('change', function () { loadCollections(true); });
                 byId('collectionArtworkFilter').addEventListener('change', function () { loadCollections(true); });
                 byId('collectionMetadataFilter').addEventListener('change', function () { loadCollections(true); });
+                byId('collectionSearch').addEventListener('input', updateQueueAllButton);
                 byId('collectionSortOrder').addEventListener('change', function () {
                     saveSelectPreference('collectionSortOrder', 'JellyCAP.collectionSortOrder');
                     loadCollections(true);
@@ -1628,6 +1712,8 @@
                     loadReviews();
                 });
                 byId('settingsForm').addEventListener('submit', saveSettings);
+                byId('settingsForm').addEventListener('input', updateTestConnectionButton);
+                byId('settingsForm').addEventListener('change', updateTestConnectionButton);
                 byId('testConnection').addEventListener('click', function () { testConnection(this); });
                 byId('overviewStyle').addEventListener('change', syncOverviewStyleInput);
                 byId('generateCommunityRating').addEventListener('change', syncCommunityRatingOptions);
