@@ -10,6 +10,7 @@ namespace Jellyfin.Plugin.JellyCAP.Services;
 public sealed class GenerationQueueService : BackgroundService
 {
     private const int MaximumWorkers = 5;
+    private const int MaximumFinalizationRetrySeconds = 30;
 
     private readonly SemaphoreSlim _wakeSignal = new(0, MaximumWorkers);
     private readonly CollectionContextService _collectionContextService;
@@ -85,7 +86,9 @@ public sealed class GenerationQueueService : BackgroundService
 
         try
         {
-            var recovered = await _proposalStore.RecoverInterruptedGenerationJobsAsync(stoppingToken).ConfigureAwait(false);
+            var recovered = await RetryQueueWriteAsync(
+                _proposalStore.RecoverInterruptedGenerationJobsAsync,
+                "recover interrupted generation jobs", stoppingToken).ConfigureAwait(false);
             if (recovered > 0)
             {
                 _logger.LogInformation(
@@ -97,11 +100,6 @@ public sealed class GenerationQueueService : BackgroundService
         {
             return;
         }
-        catch (Exception exception)
-        {
-            _logger.LogError(exception, "Failed to recover interrupted JellyCAP generation jobs.");
-        }
-
         await Task.WhenAll(
             Enumerable.Range(0, MaximumWorkers)
                 .Select(_ => RunWorkerAsync(stoppingToken))).ConfigureAwait(false);
@@ -183,25 +181,44 @@ public sealed class GenerationQueueService : BackgroundService
                 job.CollectionName,
                 job.CollectionId,
                 errorReference);
-            try
-            {
-                await _proposalStore.FailGenerationJobAsync(
-                    job.Id,
-                    job.CollectionId,
-                    GetSafeGenerationFailure(exception, errorReference),
-                    stoppingToken).ConfigureAwait(false);
-            }
-            catch (Exception storageException) when (storageException is not OperationCanceledException)
-            {
-                _logger.LogError(
-                    storageException,
-                    "Failed to persist failure state for JellyCAP generation job {GenerationJobId}.",
-                    job.Id);
-            }
+            var failure = GetSafeGenerationFailure(exception, errorReference);
+            // Keep ownership until the database records a terminal state. Restart recovery
+            // handles this row if shutdown interrupts the retry loop.
+            await RetryQueueWriteAsync(
+                async token =>
+                {
+                    await _proposalStore.FailGenerationJobAsync(job.Id, job.CollectionId, failure, token).ConfigureAwait(false);
+                    return true;
+                },
+                $"record failure of generation job {job.Id}", stoppingToken).ConfigureAwait(false);
         }
         finally
         {
             WakeWorkers();
+        }
+    }
+
+    private async Task<T> RetryQueueWriteAsync<T>(
+        Func<CancellationToken, Task<T>> write,
+        string operation,
+        CancellationToken cancellationToken)
+    {
+        var delaySeconds = 1;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                return await write(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogWarning(exception, "JellyCAP could not {Operation}. Retrying in {DelaySeconds} seconds.",
+                    operation, delaySeconds);
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(delaySeconds), cancellationToken).ConfigureAwait(false);
+            delaySeconds = Math.Min(delaySeconds * 2, MaximumFinalizationRetrySeconds);
         }
     }
 

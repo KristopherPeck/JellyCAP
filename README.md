@@ -159,6 +159,8 @@ Stored API keys are tied to the saved provider protocol and endpoint. To change 
 
 ### API key environment variables
 
+JellyCAP records the variable name and provider destination when you save Settings. The environment variable's value stays in the Jellyfin process environment. After upgrading from an older version, verify the endpoint and save JellyCAP Settings once to activate the binding.
+
 Environment variables belong to the Jellyfin server process, not the browser or the administrator account opening the dashboard. Set the variable before Jellyfin starts, restart the Jellyfin server or service, and enter only its name in JellyCAP's **API key environment variable** setting. Leave the API key field blank; after saving, JellyCAP should report the key source as `environment`. You may then select **Remove stored API key when saving** if an older key was saved on disk.
 
 On Windows:
@@ -170,7 +172,7 @@ On Windows:
 
 Avoid putting the key directly in a PowerShell command because it may be retained in shell history. For a Linux systemd installation, prefer a root-controlled `EnvironmentFile` referenced by a Jellyfin service override, restrict that file to the Jellyfin service account, and restart the service after changes.
 
-Environment variables avoid JellyCAP's plaintext `secrets.json`, but they are not encrypted storage. Administrators and sufficiently privileged processes on the Jellyfin host may still inspect the server process environment.
+JellyCAP stores only the binding for an environment variable in `secrets.json`. Administrators and sufficiently privileged processes on the Jellyfin host may still inspect the server process environment.
 
 ## Privacy and security
 
@@ -229,7 +231,7 @@ The publish directory alone may omit managed SQLite dependencies and should not 
 pwsh .\scripts\package-release.ps1 -Version 0.8.0.0
 ```
 
-The script first requires all automated tests to pass, then stages the plugin, XML documentation, and required managed SQLite assemblies; verifies the plugin DLL version; excludes debug symbols and native SQLite assets; and creates the release ZIP plus MD5 and SHA-256 checksum files under `artifacts`. It also prints a manifest-ready UTC timestamp. The test gate also applies when `-SkipBuild` is used, so packaging cannot bypass validation by reusing existing publish output.
+The script requires the automated test suite to pass and builds a fresh plugin before packaging. It verifies the plugin DLL version, stages the plugin and required managed SQLite assemblies, and excludes debug symbols and native SQLite assets. The ZIP and its MD5 and SHA-256 checksum files are written under `artifacts`. The script also prints a manifest-ready UTC timestamp.
 
 To create the ZIP and update its existing version entry in `manifest.json` in one command, run:
 
@@ -237,7 +239,7 @@ To create the ZIP and update its existing version entry in `manifest.json` in on
 pwsh .\scripts\package-release.ps1 -Version 0.8.0.0 -UpdateManifest
 ```
 
-Use `-UpdateManifest` only for the final candidate you intend to upload, then test the generated ZIP before publishing it. This option requires a fresh build and cannot be combined with `-SkipBuild`. The script refuses to update the manifest if the version entry is missing, duplicated, points to a differently named archive, or the built DLL version does not match the requested release.
+Use `-UpdateManifest` only for the final candidate you intend to upload, then test the generated ZIP before publishing it. The script refuses to update the manifest if the version entry is missing, duplicated, points to a differently named archive, or the built DLL version does not match the requested release.
 
 The manual **Package beta candidate** workflow creates the same test artifact without publishing a release, creating a tag, or modifying the manifest.
 

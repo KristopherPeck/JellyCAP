@@ -39,6 +39,52 @@ public sealed class SecurityRegressionTests
     }
 
     [TestMethod]
+    public void EnvironmentReferenceRequiresMatchingNameProtocolAndEndpoint()
+    {
+        var configuration = new PluginConfiguration { ApiKeyEnvironmentVariable = "JELLYCAP_TEST_KEY" };
+        Assert.IsFalse(SecretStore.MatchesEnvironmentBinding(null, configuration));
+
+        var credential = new SecretStore.StoredCredential
+        {
+            EnvironmentVariable = configuration.ApiKeyEnvironmentVariable,
+            EnvironmentDestination = SecretStore.GetDestination(configuration)
+        };
+        Assert.IsTrue(SecretStore.MatchesEnvironmentBinding(credential, configuration));
+        Assert.AreEqual(string.Empty, credential.ApiKey);
+
+        configuration.ApiKeyEnvironmentVariable = "JELLYCAP_OTHER_KEY";
+        Assert.IsFalse(SecretStore.MatchesEnvironmentBinding(credential, configuration));
+        configuration.ApiKeyEnvironmentVariable = credential.EnvironmentVariable!;
+
+        configuration.Endpoint = "https://example.test/v1";
+        Assert.IsFalse(SecretStore.MatchesEnvironmentBinding(credential, configuration));
+        configuration.Endpoint = "https://api.openai.com/v1/responses";
+        configuration.ProviderType = AiProviderType.Anthropic;
+        Assert.IsFalse(SecretStore.MatchesEnvironmentBinding(credential, configuration));
+    }
+
+    [TestMethod]
+    [DataRow("""{"overview":"synthetic-test-key"}""")]
+    [DataRow("""{"warnings":["synthetic\u002dtest\u002dkey"]}""")]
+    [DataRow("""{"tags":["synthetic-test-key"]}""")]
+    public void GeneratedMetadataCannotContainTheActiveKey(string response)
+    {
+        const string key = "synthetic-test-key";
+        var exception = Assert.ThrowsExactly<InvalidOperationException>(
+            () => { AiProviderClient.ParseGeneratedMetadata(response, key); });
+
+        Assert.IsFalse(exception.ToString().Contains(key, StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void KeylessProviderCanReturnGeneratedMetadata()
+    {
+        var metadata = AiProviderClient.ParseGeneratedMetadata("""{"overview":"A short overview."}""", string.Empty);
+
+        Assert.AreEqual("A short overview.", metadata.Overview);
+    }
+
+    [TestMethod]
     public void ForcedApprovalCannotApplyDisabledFields()
     {
         var configuration = new PluginConfiguration { GenerateContentRating = false };

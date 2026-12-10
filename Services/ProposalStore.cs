@@ -1031,7 +1031,8 @@ public sealed class ProposalStore
                 jobCommand.Parameters.AddWithValue("$running", (int)GenerationJobStatus.Running);
                 if (await jobCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
                 {
-                    throw new InvalidOperationException($"Generation job '{jobId}' was not in a failable state.");
+                    // Retrying after an ambiguous commit must not overwrite a terminal outcome.
+                    return;
                 }
             }
 

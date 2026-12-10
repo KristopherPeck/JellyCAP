@@ -75,9 +75,7 @@ public sealed class AiProviderClient
             throw new TimeoutException($"The provider did not respond within {configuration.RequestTimeoutSeconds} seconds.");
         }
 
-        var cleaned = StripMarkdownFence(responseText);
-        var generated = JsonSerializer.Deserialize<GeneratedMetadata>(cleaned, JsonOptions)
-            ?? throw new InvalidOperationException("The provider returned an empty metadata result.");
+        var generated = ParseGeneratedMetadata(responseText, apiKey);
         generated.SortTitle = generated.SortTitle?.Trim() ?? string.Empty;
         generated.ContentRating = generated.ContentRating?.Trim() ?? string.Empty;
         generated.Overview = generated.Overview?.Trim() ?? string.Empty;
@@ -85,6 +83,39 @@ public sealed class AiProviderClient
         generated.Tags = Normalize(generated.Tags, configuration.MaximumTags, 200);
         generated.Warnings = Normalize(generated.Warnings, 20, 500);
         ValidateOutputLanguage(generated, context, configuration);
+        return generated;
+    }
+
+    internal static GeneratedMetadata ParseGeneratedMetadata(string responseText, string apiKey)
+    {
+        const string credentialEcho = "The provider returned the active API key in its response. The response was discarded.";
+        if (apiKey.Length > 0 && responseText.Contains(apiKey, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(credentialEcho);
+        }
+
+        GeneratedMetadata generated;
+        try
+        {
+            generated = JsonSerializer.Deserialize<GeneratedMetadata>(StripMarkdownFence(responseText), JsonOptions)
+                ?? throw new InvalidOperationException("The provider returned an empty metadata result.");
+        }
+        catch (JsonException)
+        {
+            // JSON exception paths can contain provider-controlled property names.
+            throw new InvalidOperationException("The provider returned invalid metadata JSON.");
+        }
+
+        if (apiKey.Length > 0
+            && new[] { generated.SortTitle, generated.ContentRating, generated.Overview }
+                .Concat(generated.Genres ?? [])
+                .Concat(generated.Tags ?? [])
+                .Concat(generated.Warnings ?? [])
+                .Any(value => value?.Contains(apiKey, StringComparison.Ordinal) == true))
+        {
+            throw new InvalidOperationException(credentialEcho);
+        }
+
         return generated;
     }
 

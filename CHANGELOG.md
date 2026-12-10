@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Bind saved API keys to their provider and endpoint, read credentials with the matching settings snapshot, and create temporary credential files with owner-only permissions on Unix.
 - Enforce enabled metadata fields on the server during individual and bulk approval.
+- Bind environment-variable credentials to their saved provider destination and discard generated responses that contain the active API key.
 
 ### Added
 
@@ -18,6 +19,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Filter collections and Queue All by missing values for enabled metadata fields.
 
 ### Fixed
+
+- Retry database writes for interrupted or failed generation jobs so recovered storage can unblock the queue.
+- Require a fresh plugin build for every release package.
 
 - Discard outdated collection results and enable Queue All only after the current filters load successfully.
 - Preserve provider HTTP error reporting for non-object JSON responses.

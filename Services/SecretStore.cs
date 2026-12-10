@@ -30,27 +30,42 @@ public sealed class SecretStore
         PluginConfiguration configuration,
         CancellationToken cancellationToken)
     {
-        var environmentVariable = SettingsValidator.IsAllowedApiKeyEnvironmentVariable(configuration)
-            ? configuration.ApiKeyEnvironmentVariable
-            : null;
-        if (!string.IsNullOrWhiteSpace(environmentVariable))
+        var credential = await CaptureStoredKeyAsync(cancellationToken).ConfigureAwait(false);
+        var environmentVariable = configuration.ApiKeyEnvironmentVariable?.Trim();
+        if (!string.IsNullOrEmpty(environmentVariable))
         {
-            var environmentKey = Environment.GetEnvironmentVariable(environmentVariable.Trim());
+            if (!MatchesEnvironmentBinding(credential, configuration))
+            {
+                return (string.Empty, "environment-unbound");
+            }
+
+            var environmentKey = Environment.GetEnvironmentVariable(environmentVariable);
             if (!string.IsNullOrWhiteSpace(environmentKey))
             {
                 return (ValidateApiKey(environmentKey), "environment");
             }
         }
 
-        var storedKey = await CaptureStoredKeyAsync(cancellationToken).ConfigureAwait(false);
-        return ResolveStoredCredential(storedKey, configuration);
+        return ResolveStoredCredential(credential, configuration);
     }
+
+    internal static bool MatchesEnvironmentBinding(StoredCredential? credential, PluginConfiguration configuration)
+    {
+        return credential?.EnvironmentDestination is { Length: > 0 } destination
+            && SettingsValidator.IsAllowedApiKeyEnvironmentVariable(configuration)
+            && !string.IsNullOrWhiteSpace(configuration.ApiKeyEnvironmentVariable)
+            && EnvironmentNamesMatch(credential.EnvironmentVariable, configuration.ApiKeyEnvironmentVariable.Trim())
+            && string.Equals(destination, GetDestination(configuration), StringComparison.Ordinal);
+    }
+
+    internal static bool EnvironmentNamesMatch(string? first, string? second)
+        => string.Equals(first, second, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     internal static (string Key, string Source) ResolveStoredCredential(
         StoredCredential? storedKey,
         PluginConfiguration configuration)
     {
-        if (storedKey is null)
+        if (storedKey is null || string.IsNullOrWhiteSpace(storedKey.ApiKey))
         {
             return (string.Empty, "none");
         }
@@ -118,8 +133,8 @@ public sealed class SecretStore
     }
 
     /// <summary>
-    /// Captures the stored credential so a multi-store settings update can be rolled back.
-    /// Environment-provided credentials are intentionally excluded.
+    /// Captures the stored key and environment binding for settings rollback.
+    /// The environment variable value is never stored.
     /// </summary>
     internal async Task<StoredCredential?> CaptureStoredKeyAsync(CancellationToken cancellationToken)
     {
@@ -135,12 +150,11 @@ public sealed class SecretStore
             ApplyRestrictedPermissions(path);
             var payload = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
             var credential = JsonSerializer.Deserialize<StoredCredential>(payload, JsonOptions);
-            if (string.IsNullOrWhiteSpace(credential?.ApiKey))
+            if (!string.IsNullOrWhiteSpace(credential?.ApiKey))
             {
-                return null;
+                credential.ApiKey = ValidateApiKey(credential.ApiKey);
             }
 
-            credential.ApiKey = ValidateApiKey(credential.ApiKey);
             return credential;
         }
         finally
@@ -224,11 +238,15 @@ public sealed class SecretStore
         public string ApiKey { get; set; } = string.Empty;
 
         public string? Destination { get; set; }
+
+        public string? EnvironmentVariable { get; set; }
+
+        public string? EnvironmentDestination { get; set; }
     }
 }
 
-internal sealed class ProviderCredentialException()
-    : InvalidOperationException("The stored API key is not assigned to this provider endpoint. Re-enter the key, configure an environment variable, or remove the stored key in Settings.")
+internal sealed class ProviderCredentialException(string message)
+    : InvalidOperationException(message)
 {
 }
 

@@ -143,6 +143,28 @@ public sealed class ProposalStoreTests
         Assert.IsFalse(activity[collectionId].HasPendingReview);
     }
 
+    [TestMethod]
+    public async Task FailureWriteRetryPreservesTerminalStateAndFreesQueueSlot()
+    {
+        var collectionId = Guid.NewGuid();
+        var nextId = Guid.NewGuid();
+        await _store.EnqueueGenerationJobsAsync([(collectionId, "First")], CancellationToken.None);
+        var claimed = await _store.ClaimGenerationJobAsync(1, CancellationToken.None);
+        Assert.IsNotNull(claimed);
+        await _store.EnqueueGenerationJobsAsync([(nextId, "Next")], CancellationToken.None);
+        Assert.IsNull(await _store.ClaimGenerationJobAsync(1, CancellationToken.None));
+
+        await _store.FailGenerationJobAsync(claimed.Id, collectionId, "Original failure", CancellationToken.None);
+        await _store.FailGenerationJobAsync(claimed.Id, collectionId, "Retry", CancellationToken.None);
+
+        var activity = await _store.GetCollectionActivityAsync([collectionId], CancellationToken.None);
+        Assert.AreEqual("Original failure", activity[collectionId].LastGenerationError);
+        Assert.IsNull(activity[collectionId].ActiveJobStatus);
+        var next = await _store.ClaimGenerationJobAsync(1, CancellationToken.None);
+        Assert.IsNotNull(next);
+        Assert.AreEqual(nextId, next.CollectionId);
+    }
+
     private ProposalStore CreateStore()
     {
         return new ProposalStore(

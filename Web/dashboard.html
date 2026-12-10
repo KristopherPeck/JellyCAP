@@ -1519,6 +1519,9 @@
                 if (response.apiKeySource === 'stored-unbound' || response.apiKeySource === 'stored-mismatch') {
                     byId('apiKeyStatus').textContent = 'The stored API key is not assigned to this provider endpoint. Re-enter it, configure an environment variable, or remove the stored key.';
                 }
+                if (response.apiKeySource === 'environment-unbound') {
+                    byId('apiKeyStatus').textContent = 'Verify the provider destination and save settings to assign the API key environment variable to it.';
+                }
                 var compatibleProvider = value('providerType') === '2';
                 if (!value('model').trim()) {
                     savedConnectionIssue = 'Set a model and save settings to test the connection.';
@@ -1526,6 +1529,8 @@
                     savedConnectionIssue = 'Set an endpoint and save settings to test the connection.';
                 } else if (response.apiKeySource === 'stored-unbound' || response.apiKeySource === 'stored-mismatch') {
                     savedConnectionIssue = 'Update or remove the stored API key and save settings to test the connection.';
+                } else if (response.apiKeySource === 'environment-unbound') {
+                    savedConnectionIssue = 'Verify the provider destination and save settings to test with this environment variable.';
                 } else if (!response.hasApiKey && !compatibleProvider) {
                     savedConnectionIssue = 'Configure an API key and save settings to test the connection.';
                 } else {

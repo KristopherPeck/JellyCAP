@@ -9,9 +9,6 @@ param(
     [string]$Configuration = 'Release',
 
     [Parameter()]
-    [switch]$SkipBuild,
-
-    [Parameter()]
     [switch]$UpdateManifest
 )
 
@@ -27,10 +24,6 @@ $projectVersion = [string]$project.Project.PropertyGroup.Version
 
 if ([string]::IsNullOrWhiteSpace($Version)) {
     $Version = $projectVersion
-}
-
-if ($SkipBuild -and $UpdateManifest) {
-    throw '-UpdateManifest requires a fresh build. Remove -SkipBuild when producing the final release candidate.'
 }
 
 if ($Version -ne $projectVersion) {
@@ -157,24 +150,19 @@ if ($testExitCode -ne 0) {
 
 Write-Host 'All automated tests passed. Continuing with the release build.'
 
-if (-not $SkipBuild) {
-    Assert-SafeArtifactPath -Path $publishRoot
-    if (Test-Path -LiteralPath $publishRoot) {
-        Remove-Item -LiteralPath $publishRoot -Recurse -Force
-    }
-
-    & dotnet restore $projectPath
-    if ($LASTEXITCODE -ne 0) {
-        throw "dotnet restore failed with exit code $LASTEXITCODE."
-    }
-
-    & dotnet publish $projectPath --configuration $Configuration --no-restore --output $publishRoot
-    if ($LASTEXITCODE -ne 0) {
-        throw "dotnet publish failed with exit code $LASTEXITCODE."
-    }
+Assert-SafeArtifactPath -Path $publishRoot
+if (Test-Path -LiteralPath $publishRoot) {
+    Remove-Item -LiteralPath $publishRoot -Recurse -Force
 }
-elseif (-not (Test-Path -LiteralPath $publishRoot -PathType Container)) {
-    throw "Publish output was not found at '$publishRoot'. Remove -SkipBuild or provide an existing publish output."
+
+& dotnet build $projectPath --configuration $Configuration --no-incremental
+if ($LASTEXITCODE -ne 0) {
+    throw "dotnet build failed with exit code $LASTEXITCODE."
+}
+
+& dotnet publish $projectPath --configuration $Configuration --no-build --output $publishRoot
+if ($LASTEXITCODE -ne 0) {
+    throw "dotnet publish failed with exit code $LASTEXITCODE."
 }
 
 $framework = [string]$project.Project.PropertyGroup.TargetFramework

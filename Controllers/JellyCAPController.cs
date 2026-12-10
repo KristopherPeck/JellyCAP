@@ -102,12 +102,16 @@ public sealed class JellyCAPController : ControllerBase
                 ?? throw new InvalidOperationException("JellyCAP is not initialized.");
             var previousConfiguration = plugin.Configuration.Copy();
             var destination = SecretStore.GetDestination(configuration);
+            var environmentVariable = configuration.ApiKeyEnvironmentVariable;
             var destinationChanged = !string.Equals(
                 destination, SecretStore.GetDestination(previousConfiguration), StringComparison.Ordinal);
-            if (destinationChanged
-                && !string.IsNullOrWhiteSpace(configuration.ApiKeyEnvironmentVariable)
-                && string.Equals(configuration.ApiKeyEnvironmentVariable, previousConfiguration.ApiKeyEnvironmentVariable?.Trim(),
-                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            var previousCredential = await _secretStore.CaptureStoredKeyAsync(cancellationToken).ConfigureAwait(false);
+            var changesSavedEnvironmentDestination = previousCredential?.EnvironmentDestination is { Length: > 0 } boundDestination
+                && SecretStore.EnvironmentNamesMatch(environmentVariable, previousCredential.EnvironmentVariable)
+                && !string.Equals(destination, boundDestination, StringComparison.Ordinal);
+            if (!string.IsNullOrEmpty(environmentVariable)
+                && (changesSavedEnvironmentDestination
+                    || (destinationChanged && SecretStore.EnvironmentNamesMatch(environmentVariable, previousConfiguration.ApiKeyEnvironmentVariable?.Trim()))))
             {
                 return BadRequest(new ProblemDetails
                 {
@@ -117,10 +121,7 @@ public sealed class JellyCAPController : ControllerBase
             }
 
             var changesStoredKey = request.ClearStoredApiKey || replacementApiKey is not null;
-            var previousStoredKey = changesStoredKey || destinationChanged
-                ? await _secretStore.CaptureStoredKeyAsync(cancellationToken).ConfigureAwait(false)
-                : null;
-            if (destinationChanged && previousStoredKey is not null && !changesStoredKey)
+            if (destinationChanged && previousCredential?.ApiKey is { Length: > 0 } && !changesStoredKey)
             {
                 return BadRequest(new ProblemDetails
                 {
@@ -129,7 +130,7 @@ public sealed class JellyCAPController : ControllerBase
                 });
             }
 
-            if (replacementApiKey is not null && destination is null)
+            if (destination is null && (replacementApiKey is not null || !string.IsNullOrEmpty(environmentVariable)))
             {
                 return BadRequest(new ProblemDetails
                 {
@@ -138,22 +139,30 @@ public sealed class JellyCAPController : ControllerBase
                 });
             }
 
+            var credential = new SecretStore.StoredCredential
+            {
+                ApiKey = replacementApiKey ?? (request.ClearStoredApiKey ? string.Empty : previousCredential?.ApiKey ?? string.Empty),
+                Destination = replacementApiKey is not null ? destination : request.ClearStoredApiKey ? null : previousCredential?.Destination,
+                EnvironmentVariable = string.IsNullOrEmpty(environmentVariable) ? null : environmentVariable,
+                EnvironmentDestination = string.IsNullOrEmpty(environmentVariable) ? null : destination
+            };
+            var changesCredential = changesStoredKey
+                || !string.Equals(credential.EnvironmentVariable, previousCredential?.EnvironmentVariable, StringComparison.Ordinal)
+                || !string.Equals(credential.EnvironmentDestination, previousCredential?.EnvironmentDestination, StringComparison.Ordinal);
             var configurationUpdateAttempted = false;
 
             try
             {
-                if (replacementApiKey is not null)
+                if (changesCredential)
                 {
-                    // Replacement supersedes the clear flag so the existing key is never deleted first.
-                    await _secretStore.WriteAsync(new SecretStore.StoredCredential
+                    if (credential.ApiKey.Length == 0 && credential.EnvironmentVariable is null)
                     {
-                        ApiKey = replacementApiKey,
-                        Destination = destination
-                    }, cancellationToken).ConfigureAwait(false);
-                }
-                else if (request.ClearStoredApiKey)
-                {
-                    await _secretStore.ClearAsync(cancellationToken).ConfigureAwait(false);
+                        await _secretStore.ClearAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await _secretStore.WriteAsync(credential, cancellationToken).ConfigureAwait(false);
+                    }
                 }
 
                 configurationUpdateAttempted = true;
@@ -162,17 +171,17 @@ public sealed class JellyCAPController : ControllerBase
             }
             catch
             {
-                if (changesStoredKey)
+                if (changesCredential)
                 {
                     try
                     {
-                        if (previousStoredKey is null)
+                        if (previousCredential is null)
                         {
                             await _secretStore.ClearAsync(CancellationToken.None).ConfigureAwait(false);
                         }
                         else
                         {
-                            await _secretStore.WriteAsync(previousStoredKey, CancellationToken.None).ConfigureAwait(false);
+                            await _secretStore.WriteAsync(previousCredential, CancellationToken.None).ConfigureAwait(false);
                         }
                     }
                     catch (Exception rollbackException)

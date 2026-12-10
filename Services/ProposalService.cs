@@ -199,7 +199,12 @@ public sealed class ProposalService
             var (key, source) = await _secretStore.ResolveAsync(configuration, cancellationToken).ConfigureAwait(false);
             if (source is "stored-unbound" or "stored-mismatch")
             {
-                throw new ProviderCredentialException();
+                throw new ProviderCredentialException("The stored API key is not assigned to this provider endpoint. Re-enter it, configure an environment variable, or remove the stored key in Settings.");
+            }
+
+            if (source == "environment-unbound")
+            {
+                throw new ProviderCredentialException("The API key environment variable is not assigned to this provider endpoint. Verify the destination and save JellyCAP Settings.");
             }
 
             return (configuration, key);
