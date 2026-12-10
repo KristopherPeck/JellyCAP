@@ -30,13 +30,13 @@ This development disclosure is separate from JellyCAP's runtime AI features. Col
 
 Search and filter collections, see prior generation activity, queue individual collections, or queue every collection matching the current filters.
 
-![JellyCAP collection dashboard](screenshots/Screenshot%202026-10-26%20184555.png)
+![JellyCAP collection dashboard](screenshots/Screenshot-2026-12-09-232617.png)
 
 ### Proposal review
 
 Compare existing and proposed metadata, edit the result, choose individual fields, and then approve or reject the proposal.
 
-![JellyCAP proposal review](screenshots/Screenshot%2026-12-09%232617.png)
+![JellyCAP proposal review](screenshots/Screenshot-2026-10-26-184535.png)
 
 ## Features
 
