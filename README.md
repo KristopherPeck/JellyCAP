@@ -36,7 +36,7 @@ Search and filter collections, see prior generation activity, queue individual c
 
 Compare existing and proposed metadata, edit the result, choose individual fields, and then approve or reject the proposal.
 
-![JellyCAP proposal review](screenshots/Screenshot%202026-10-26%20184535.png)
+![JellyCAP proposal review](screenshots/Screenshot%2026-12-09%232617.png)
 
 ## Features
 
