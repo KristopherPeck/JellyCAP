@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.0.0] - 2026-12-09
+
+JellyCAP's first stable release for Jellyfin 12.4 adds collection artwork and metadata audits, hardens credential handling, and improves queue recovery.
+
+### Upgrading from Beta 8
+
+- Preserve JellyCAP's configuration, proposal database, and credential data during installation. Restart Jellyfin after installing the update.
+- If JellyCAP previously saved your API key, re-enter it in Settings to bind it to the provider endpoint. If you no longer need it, select **Remove stored API key when saving**.
+- If you use an environment variable, verify the provider and endpoint, then save JellyCAP Settings once to bind the variable. Keep the key value in the Jellyfin server process environment.
+- After saving, use **Test connection** to verify the provider.
+
 ### Security
 
 - Bind saved API keys to their provider and endpoint, read credentials with the matching settings snapshot, and create temporary credential files with owner-only permissions on Unix.
@@ -22,11 +33,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Retry database writes for interrupted or failed generation jobs so recovered storage can unblock the queue.
 - Require a fresh plugin build for every release package.
-
 - Discard outdated collection results and enable Queue All only after the current filters load successfully.
 - Preserve provider HTTP error reporting for non-object JSON responses.
 - Enable Test connection only when the displayed settings match the saved provider configuration and its credential requirements.
-
 - Preserve exact release dates from the earliest-year collection members when their release date and production year differ.
 
 ## [0.8.0.0] - 2026-11-04
@@ -145,7 +154,8 @@ Beta 1 is the first public test release of JellyCAP for Jellyfin 12.4.
 - This is beta software. Back up Jellyfin metadata and test with a small number of collections before using Queue All.
 - Generated metadata is always presented for administrator review before it can be applied.
 
-[Unreleased]: https://github.com/KristopherPeck/JellyCAP/compare/0.8.0.0...HEAD
+[Unreleased]: https://github.com/KristopherPeck/JellyCAP/compare/1.0.0.0...HEAD
+[1.0.0.0]: https://github.com/KristopherPeck/JellyCAP/releases/tag/1.0.0.0
 [0.8.0.0]: https://github.com/KristopherPeck/JellyCAP/releases/tag/0.8.0.0
 [0.7.0.0]: https://github.com/KristopherPeck/JellyCAP/releases/tag/0.7.0.0
 [0.6.0.0]: https://github.com/KristopherPeck/JellyCAP/releases/tag/0.6.0.0

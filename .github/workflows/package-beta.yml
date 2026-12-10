@@ -1,4 +1,4 @@
-name: Package beta candidate
+name: Package release candidate
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
       version:
         description: Four-part version matching the project and manifest
         required: true
-        default: 0.8.0.0
+        default: '1.0.0.0'
         type: string
 
 permissions:

@@ -4,7 +4,7 @@
 
 [![Jellyfin 12.4](https://img.shields.io/badge/Jellyfin-12.4-00A4DC?logo=jellyfin&logoColor=white)](https://jellyfin.org/)
 [![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
-[![Beta](https://img.shields.io/badge/status-beta-orange)](https://github.com/KristopherPeck/JellyCAP/releases)
+[![Stable](https://img.shields.io/badge/status-stable-brightgreen)](https://github.com/KristopherPeck/JellyCAP/releases)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE.md)
 
 ![JellyCAP Collection Metadata Enrichment Plugin](assets/title-cards/jellycap-repository.png)
@@ -14,7 +14,7 @@ JellyCAP (Jellyfin Collection Annotation Plugin) creates reviewable metadata pro
 Every proposal can be inspected and edited by a Jellyfin administrator before selected fields are applied.
 
 > [!WARNING]
-> JellyCAP is currently beta software. Back up your Jellyfin data and begin with a small, non-critical collection before using **Queue all**.
+> Back up your Jellyfin data and begin with a small, non-critical collection before using **Queue all**.
 
 
 ## AI development disclosure
@@ -50,7 +50,8 @@ Compare existing and proposed metadata, edit the result, choose individual field
 - Supports replace, merge, and only-if-empty update policies where appropriate
 - Keeps TV context at the series level; seasons and episodes are excluded
 - Flattens nested collections while protecting against collection cycles
-- Queues one collection or all collections matching the current search and activity filters
+- Shows configurable artwork indicators and filters for missing artwork or metadata
+- Queues one collection or all collections matching the current filters
 - Continues queued work after the dashboard closes and recovers interrupted jobs after a Jellyfin restart
 - Tracks generation totals, attempts, successes, no-change results, applications, failures, and pending reviews per collection
 - Automatically closes semantically unchanged results instead of adding them to Pending reviews
@@ -62,7 +63,7 @@ Compare existing and proposed metadata, edit the result, choose individual field
 ## Requirements
 
 - Jellyfin Server **12.4**
-- A host running Jellyfin on a currently supported, security-patched **.NET 10** runtime (10.0.14 or newer for this beta)
+- A host running Jellyfin on a currently supported, security-patched **.NET 10** runtime (10.0.14 or newer)
 - Administrator access to configure and use the plugin
 - An API key for OpenAI or Anthropic, or access to a compatible endpoint
 
@@ -89,7 +90,7 @@ The plugin repository method is preferred because Jellyfin creates and manages t
 1. Download `JellyCAP_<version>.zip` from the matching [GitHub release](https://github.com/KristopherPeck/JellyCAP/releases).
 2. Stop Jellyfin before changing plugin files.
 3. At the top level of Jellyfin's plugin directory, move old binary directories named `JellyCAP`, `JellyCAP_<old-version>`, or the legacy `JellyAnnotator` outside the plugin directory, or remove them. Do not remove the `configurations` directory, `jellycap.db`, `secrets.json`, or other JellyCAP data files.
-4. Create a versioned directory named `JellyCAP_<version>` using the exact four-part release version, such as `JellyCAP_0.8.0.0`.
+4. Create a versioned directory named `JellyCAP_<version>` using the exact four-part release version, such as `JellyCAP_1.0.0.0`.
 5. Extract the complete release archive directly into that versioned directory. Do not copy only the main plugin DLL.
 6. Start Jellyfin and confirm the installed version on the Plugins page.
 
@@ -184,6 +185,8 @@ All JellyCAP API routes require Jellyfin's elevated-privilege authorization poli
 
 ## Storage and upgrades
 
+If you are upgrading from Beta 8, follow the [1.0 credential upgrade steps](CHANGELOG.md#upgrading-from-beta-8) after restarting Jellyfin.
+
 Proposals, queue jobs, and compact collection activity are stored in `jellycap.db` inside the plugin data directory. The database uses transactions, write-ahead logging, parameterized queries, and indexed status and timestamp fields.
 
 On first access after upgrading from the original JSON-backed build, JellyCAP imports `proposals.json` transactionally. After a successful import it renames the source file to `proposals.json.migrated.bak`. An unreadable legacy file is logged and retained rather than discarded.
@@ -210,7 +213,7 @@ For reproducible problems, open a [bug report](https://github.com/KristopherPeck
 
 ## Development
 
-JellyCAP is a conventional .NET Jellyfin server plugin. It does not require Node.js or Docker. Use a security-patched .NET 10 SDK (10.0.14 or newer for this beta).
+JellyCAP is a conventional .NET Jellyfin server plugin. It does not require Node.js or Docker. Use a security-patched .NET 10 SDK (10.0.14 or newer).
 
 Automated tests live in `tests/Jellyfin.Plugin.JellyCAP.Tests` in this repository. They use synthetic data and do not require Jellyfin, provider credentials, or internet access at runtime. Run them on a trusted development workstation with:
 
@@ -218,7 +221,7 @@ Automated tests live in `tests/Jellyfin.Plugin.JellyCAP.Tests` in this repositor
 dotnet test --project .\tests\Jellyfin.Plugin.JellyCAP.Tests\Jellyfin.Plugin.JellyCAP.Tests.csproj -c Release
 ```
 
-Pull requests and pushes to `main` run the same suite in a read-only GitHub Actions workflow. The beta packaging workflow also requires the tests to pass before creating a candidate archive. SQLite integration tests use isolated temporary databases and a test-only native SQLite asset that is excluded from JellyCAP release packages.
+Pull requests and pushes to `main` run the same suite in a read-only GitHub Actions workflow. The release packaging workflow also requires the tests to pass before creating a candidate archive. SQLite integration tests use isolated temporary databases and a test-only native SQLite asset that is excluded from JellyCAP release packages.
 
 ```powershell
 dotnet restore
@@ -228,7 +231,7 @@ dotnet publish -c Release
 The publish directory alone may omit managed SQLite dependencies and should not be used as a release archive. To create a complete candidate package on a trusted .NET 10 workstation, run:
 
 ```powershell
-pwsh .\scripts\package-release.ps1 -Version 0.8.0.0
+pwsh .\scripts\package-release.ps1 -Version 1.0.0.0
 ```
 
 The script requires the automated test suite to pass and builds a fresh plugin before packaging. It verifies the plugin DLL version, stages the plugin and required managed SQLite assemblies, and excludes debug symbols and native SQLite assets. The ZIP and its MD5 and SHA-256 checksum files are written under `artifacts`. The script also prints a manifest-ready UTC timestamp.
@@ -236,12 +239,12 @@ The script requires the automated test suite to pass and builds a fresh plugin b
 To create the ZIP and update its existing version entry in `manifest.json` in one command, run:
 
 ```powershell
-pwsh .\scripts\package-release.ps1 -Version 0.8.0.0 -UpdateManifest
+pwsh .\scripts\package-release.ps1 -Version 1.0.0.0 -UpdateManifest
 ```
 
 Use `-UpdateManifest` only for the final candidate you intend to upload, then test the generated ZIP before publishing it. The script refuses to update the manifest if the version entry is missing, duplicated, points to a differently named archive, or the built DLL version does not match the requested release.
 
-The manual **Package beta candidate** workflow creates the same test artifact without publishing a release, creating a tag, or modifying the manifest.
+The manual **Package release candidate** workflow creates the same test artifact without publishing a release, creating a tag, or modifying the manifest.
 
 ## Contributing and support
 
@@ -249,7 +252,7 @@ The manual **Package beta candidate** workflow creates the same test artifact wi
 - Report bugs or request features through [GitHub Issues](https://github.com/KristopherPeck/JellyCAP/issues/new/choose)
 - Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md)
 
-Beta testing is especially useful for fresh installs, different provider protocols, movie and TV collections, queue recovery after restart, cancellation and retry behavior, stale-metadata conflicts, and retention cleanup.
+Release testing is especially useful for fresh installs, different provider protocols, movie and TV collections, queue recovery after restart, cancellation and retry behavior, stale-metadata conflicts, and retention cleanup.
 
 ## License
 

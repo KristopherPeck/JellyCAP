@@ -9,6 +9,14 @@
         "category":  "General",
         "versions":  [
                          {
+                             "version":  "1.0.0.0",
+                             "changelog":  "First stable release with configurable artwork indicators, missing metadata filters, provider credential protections, and improved queue recovery. Beta 8 users should review the credential upgrade steps in the release notes.",
+                             "targetAbi":  "12.4.0.0",
+                             "sourceUrl":  "https://github.com/KristopherPeck/JellyCAP/releases/download/1.0.0.0/JellyCAP_1.0.0.0.zip",
+                             "checksum":  "49DF752AA90F1F9752A5609874345924",
+                             "timestamp":  "2026-12-10T04:20:22Z"
+                         },
+                         {
                              "version":  "0.8.0.0",
                              "changelog":  "Beta 8 feature-complete candidate with automated release validation, optimized collection activity queries, and final settings layout refinements",
                              "targetAbi":  "12.4.0.0",
